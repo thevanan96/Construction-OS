@@ -465,7 +465,7 @@ export default function SalaryPage() {
             {
                 detailsEmployee && (
                     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                        <div className="modal-card max-w-2xl">
+                        <div className="modal-card salary-details-modal">
                             <div className="modal-header">
                                 <div>
                                     <h2 className="modal-title">{detailsEmployee.name}</h2>

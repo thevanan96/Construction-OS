@@ -6055,3 +6055,52 @@ canvas {
   font-size: 0.76rem;
   color: var(--color-text-muted);
 }
+
+/* Salary details modal: wider and easier to read */
+.modal-card.salary-details-modal {
+  width: min(100%, 1100px);
+  max-width: 1100px;
+  max-height: 92vh;
+  padding: 28px 32px;
+}
+
+.salary-details-modal .modal-title {
+  font-size: 1.5rem;
+}
+
+.salary-details-modal .modal-subtitle {
+  font-size: 1rem;
+}
+
+.salary-details-modal .label {
+  font-size: 0.9rem;
+}
+
+.salary-details-modal .table-container table {
+  min-width: 760px;
+  width: 100%;
+}
+
+.salary-details-modal .table-container th {
+  font-size: 0.85rem;
+  padding: 14px 16px;
+}
+
+.salary-details-modal .table-container td,
+.salary-details-modal .table-container td.text-sm {
+  font-size: 1rem;
+  padding: 14px 16px;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .modal-card.salary-details-modal {
+    padding: 18px;
+  }
+
+  .salary-details-modal .table-container td,
+  .salary-details-modal .table-container td.text-sm {
+    font-size: 0.95rem;
+    padding: 12px;
+  }
+}
