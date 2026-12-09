@@ -143,7 +143,33 @@ export default function AttendancePage() {
         const existingSite = getExistingRecord(employeeId)?.site;
         if (existingSite !== undefined) return existingSite;
 
+        const lastWorkedSite = getLastWorkedSite(employeeId);
+        if (lastWorkedSite) return lastWorkedSite;
+
         return activeSites.length > 0 ? activeSites[0].id : '';
+    };
+
+    // Most recent active site the employee worked at on or before the selected date.
+    const getLastWorkedSite = (employeeId: string): string | undefined => {
+        let latest: Attendance | undefined;
+
+        for (const record of attendance) {
+            if (record.employeeId !== employeeId || !record.site || record.status === 'absent') continue;
+            const recordDate = record.date.slice(0, 10);
+            if (recordDate > selectedDate) continue;
+            if (!activeSites.some(site => site.id === record.site)) continue;
+
+            const latestDate = latest?.date.slice(0, 10);
+            if (
+                !latest ||
+                recordDate > latestDate! ||
+                (recordDate === latestDate && (record.createdAt || record.id).localeCompare(latest.createdAt || latest.id) > 0)
+            ) {
+                latest = record;
+            }
+        }
+
+        return latest?.site;
     };
 
     const getSiteOptions = (currentSiteId?: string) => {
