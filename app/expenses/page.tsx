@@ -411,7 +411,7 @@ export default function ExpensesPage() {
                                 <h2 className="modal-title">{editingId ? 'Edit Expense' : 'Add Expense'}</h2>
                                 <p className="modal-subtitle">Log a materials, equipment, or subcontractor cost against a site.</p>
                             </div>
-                            <button onClick={handleCloseModal} className="icon-button" type="button">
+                            <button onClick={handleCloseModal} className="icon-button" type="button" aria-label="Close">
                                 <X size={24} />
                             </button>
                         </div>
@@ -565,6 +565,7 @@ export default function ExpensesPage() {
                                             className="p-1 text-red-600 hover:bg-red-50 rounded"
                                             onClick={handleRemoveReceipt}
                                             title="Remove receipt"
+                                            aria-label="Remove receipt"
                                         >
                                             <X size={16} />
                                         </button>

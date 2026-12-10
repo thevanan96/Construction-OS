@@ -5,7 +5,7 @@ import type { ElementType, FormEvent } from 'react';
 import { useApp } from '@/lib/store';
 import { BadgeDollarSign, CalendarDays, ChevronLeft, ChevronRight, Check, Clock, Plus, Search, Timer, Trash2, UserCheck, X } from 'lucide-react';
 import { Attendance, AttendanceStatus, Employee } from '@/lib/types';
-import { getSriLankaDate } from '@/lib/dateUtils';
+import { getSriLankaDate, shiftDate } from '@/lib/dateUtils';
 import { getApplicableDailyRate, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 
@@ -103,9 +103,7 @@ export default function AttendancePage() {
     const notMarkedCount = Math.max(0, activeEmployees.length - markedCount);
 
     const handleDateChange = (days: number) => {
-        const date = new Date(selectedDate);
-        date.setDate(date.getDate() + days);
-        setSelectedDate(date.toISOString().split('T')[0]);
+        setSelectedDate(shiftDate(selectedDate, days));
     };
 
     const handleSelectedDateChange = (date: string) => {

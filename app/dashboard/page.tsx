@@ -6,11 +6,12 @@ import { useApp } from '@/lib/store';
 import { AlertTriangle, Banknote, Building, CalendarCheck, Clock, FileText, Plus, UserCheck, Wallet } from 'lucide-react';
 import { calculateAttendanceRecordsEarnings, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
+import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 
 export default function DashboardPage() {
   const { employees, attendance, payments, sites } = useApp();
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getSriLankaDate();
   const todaysAttendance = attendance.filter((record) => record.date === today);
   const activeEmployeeRecords = employees.filter((employee) => employee.active);
   const employeeDayStats = activeEmployeeRecords.map((employee) => {
@@ -76,7 +77,7 @@ export default function DashboardPage() {
         <div>
           <div className="page-kicker">Today&apos;s operations</div>
           <h1 className="page-title">Workforce overview</h1>
-          <p className="page-subtitle">Track attendance completion, active sites, and payment exposure for {today}.</p>
+          <p className="page-subtitle">Track attendance completion, active sites, and payment exposure for {formatDisplayDate(today)}.</p>
         </div>
         <div className="toolbar dashboard-actions">
           <Link href="/employees" className="btn btn-outline">
