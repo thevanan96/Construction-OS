@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useApp } from '@/lib/store';
 import { AlertTriangle, BadgeDollarSign, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FileText, Loader2, Paperclip, Pencil, Receipt, Search, Timer, Trash2, Wallet, X } from 'lucide-react';
-import { getCurrentMonthRange, getSriLankaDate } from '@/lib/dateUtils';
+import { getCurrentMonthRange, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
 import { Employee } from '@/lib/types';
 import { calculateAttendanceRecordsEarnings, calculateAttendanceSegmentCosts, getAttendanceHours } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
@@ -97,9 +97,7 @@ export default function SalaryPage() {
     };
 
     const handleDateChange = (days: number) => {
-        const date = new Date(selectedDate);
-        date.setDate(date.getDate() + days);
-        setSelectedDate(date.toISOString().split('T')[0]);
+        setSelectedDate(shiftDate(selectedDate, days));
     };
 
     const todaysPayments = payments.filter(p => p.date === selectedDate);
@@ -471,7 +469,7 @@ export default function SalaryPage() {
                                     <h2 className="modal-title">{detailsEmployee.name}</h2>
                                     <p className="modal-subtitle">Attendance and payment history</p>
                                 </div>
-                                <button onClick={() => setViewDetailsEmployee(null)} className="icon-button" type="button">
+                                <button onClick={() => setViewDetailsEmployee(null)} className="icon-button" type="button" aria-label="Close">
                                     <X size={24} />
                                 </button>
                             </div>
@@ -669,6 +667,7 @@ export default function SalaryPage() {
                                                     setPayReceiptPath(undefined);
                                                 }}
                                                 title="Remove receipt"
+                                            aria-label="Remove receipt"
                                             >
                                                 <X size={16} />
                                             </button>
@@ -717,7 +716,7 @@ export default function SalaryPage() {
                                 <h3 className="modal-title">Edit Payment</h3>
                                 <p className="modal-subtitle">Update amount, date, or notes.</p>
                             </div>
-                            <button onClick={handleCloseEditPaymentModal} className="icon-button" type="button">
+                            <button onClick={handleCloseEditPaymentModal} className="icon-button" type="button" aria-label="Close">
                                 <X size={20} />
                             </button>
                         </div>
@@ -800,6 +799,7 @@ export default function SalaryPage() {
                                             className="p-1 text-red-600 hover:bg-red-50 rounded"
                                             onClick={() => setEditingPayment({ ...editingPayment, receiptPath: undefined })}
                                             title="Remove receipt"
+                                            aria-label="Remove receipt"
                                         >
                                             <X size={16} />
                                         </button>

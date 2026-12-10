@@ -14,12 +14,47 @@ export function getSriLankaDate(): string {
     return formatter.format(new Date());
 }
 
+const pad = (value: number) => String(value).padStart(2, '0');
+
+/** Formats a UTC-based Date as YYYY-MM-DD without any local-timezone shift. */
+const toDateString = (date: Date) =>
+    `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+
+/** Parses a YYYY-MM-DD string as a UTC date so arithmetic never crosses a timezone boundary. */
+const parseDateString = (value: string) => {
+    const [year, month, day] = value.split('-').map(Number);
+    return new Date(Date.UTC(year, month - 1, day));
+};
+
+/**
+ * Adds (or subtracts) whole days to a YYYY-MM-DD string and returns a YYYY-MM-DD string.
+ */
+export function shiftDate(value: string, days: number): string {
+    const date = parseDateString(value);
+    date.setUTCDate(date.getUTCDate() + days);
+    return toDateString(date);
+}
+
 /**
  * Returns the first and last day of the current month (Asia/Colombo) as YYYY-MM-DD strings.
  */
 export function getCurrentMonthRange(): { start: string; end: string } {
-    const today = new Date(getSriLankaDate());
-    const start = new Date(today.getFullYear(), today.getMonth(), 1).toISOString().split('T')[0];
-    const end = new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString().split('T')[0];
+    const [year, month] = getSriLankaDate().split('-').map(Number);
+    const start = toDateString(new Date(Date.UTC(year, month - 1, 1)));
+    const end = toDateString(new Date(Date.UTC(year, month, 0)));
     return { start, end };
+}
+
+/**
+ * Formats a YYYY-MM-DD string for display, e.g. "Wed, 10 Dec 2026".
+ */
+export function formatDisplayDate(value: string): string {
+    if (!value) return '';
+    return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC',
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+    }).format(parseDateString(value));
 }

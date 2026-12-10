@@ -7,6 +7,9 @@ import { usePathname } from 'next/navigation';
 import { LayoutDashboard, Users, CalendarCheck, Banknote, Boxes, Building, LogOut, FileText, Menu, Package, RefreshCw, Settings, WifiOff, X } from 'lucide-react';
 import { useApp } from '@/lib/store';
 
+const isNavItemActive = (pathname: string, href: string) =>
+    pathname === href || pathname.startsWith(`${href}/`);
+
 const navItems = [
     { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
     { name: 'Employees', href: '/employees', icon: Users },
@@ -35,16 +38,17 @@ export function Navbar() {
                     </span>
                 </div>
 
-                <nav className="navbar-menu navbar-desktop-only">
+                <nav className="navbar-menu navbar-desktop-only" aria-label="Main navigation">
                     <ul>
                         {navItems.map((item) => {
                             const Icon = item.icon;
-                            const isActive = pathname === item.href;
+                            const isActive = isNavItemActive(pathname, item.href);
                             return (
                                 <li key={item.href}>
                                     <Link
                                         href={item.href}
                                         className={`nav-link-horizontal ${isActive ? 'active' : ''}`}
+                                        aria-current={isActive ? 'page' : undefined}
                                     >
                                         <Icon size={18} />
                                         <span>{item.name}</span>
@@ -68,8 +72,12 @@ export function Navbar() {
                         <span>Syncing {pendingSyncCount}…</span>
                     </span>
                 ) : null}
-                <Link href="/settings" className={`user-profile user-profile-link ${pathname === '/settings' ? 'active' : ''}`}>
-                    <div className="user-avatar">
+                <Link
+                    href="/settings"
+                    className={`user-profile user-profile-link ${pathname === '/settings' ? 'active' : ''}`}
+                    aria-label={`Account settings for ${user?.name ?? 'your account'}`}
+                >
+                    <div className="user-avatar" aria-hidden="true">
                         {user?.name.charAt(0)}
                     </div>
                     <div className="user-info navbar-desktop-only">
@@ -91,7 +99,9 @@ export function Navbar() {
                 <button
                     onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
                     className="navbar-mobile-only icon-button"
-                    aria-label="Open navigation menu"
+                    aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                    aria-expanded={isMobileMenuOpen}
+                    aria-controls="mobile-navigation"
                 >
                     {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
                 </button>
@@ -99,20 +109,18 @@ export function Navbar() {
 
             {/* Mobile Menu Dropdown */}
             {isMobileMenuOpen && (
-                <div className="mobile-menu-dropdown">
+                <nav id="mobile-navigation" className="mobile-menu-dropdown" aria-label="Main navigation">
                     <ul className="mobile-menu-list">
                         {navItems.map((item) => {
                             const Icon = item.icon;
-                            const isActive = pathname === item.href;
+                            const isActive = isNavItemActive(pathname, item.href);
                             return (
                                 <li key={item.href}>
                                     <Link
                                         href={item.href}
                                         onClick={() => setIsMobileMenuOpen(false)}
-                                        className={`mobile-menu-item ${isActive
-                                            ? 'active'
-                                            : ''
-                                            }`}
+                                        className={`mobile-menu-item ${isActive ? 'active' : ''}`}
+                                        aria-current={isActive ? 'page' : undefined}
                                     >
                                         <Icon size={20} />
                                         <span>{item.name}</span>
@@ -134,7 +142,7 @@ export function Navbar() {
                             </button>
                         </li>
                     </ul>
-                </div>
+                </nav>
             )}
         </header>
     );

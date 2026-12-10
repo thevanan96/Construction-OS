@@ -7,6 +7,7 @@ import { Employee } from '@/lib/types';
 import { removeAttachment, uploadAttachment, validateAttachmentFile } from '@/lib/storage';
 import { AttachmentImage } from '@/components/AttachmentImage';
 import { formatCurrency } from '@/lib/currency';
+import { getSriLankaDate } from '@/lib/dateUtils';
 
 type EmployeeFilter = 'active' | 'inactive' | 'all';
 
@@ -29,7 +30,7 @@ export default function EmployeesPage() {
         roleName: '', // 'primary' or specific role name
         currentRate: 0,
         newRate: 0,
-        effectiveDate: new Date().toISOString().split('T')[0]
+        effectiveDate: getSriLankaDate()
     });
 
     // Form State
@@ -39,7 +40,7 @@ export default function EmployeesPage() {
         dailyRate: '',
         rateHistory: [] as { rate: number; effectiveDate: string }[], // Added rateHistory
         additionalRoles: [] as { role: string; dailyRate: number; rateHistory?: { rate: number; effectiveDate: string }[] }[], // Added rateHistory to additional roles
-        joinedDate: new Date().toISOString().split('T')[0],
+        joinedDate: getSriLankaDate(),
         phone: '',
         nic: '',
         photoPath: undefined as string | undefined
@@ -52,7 +53,7 @@ export default function EmployeesPage() {
             dailyRate: '',
             rateHistory: [], // Reset rateHistory
             additionalRoles: [],
-            joinedDate: new Date().toISOString().split('T')[0],
+            joinedDate: getSriLankaDate(),
             phone: '',
             nic: '',
             photoPath: undefined
@@ -194,7 +195,7 @@ export default function EmployeesPage() {
             roleName,
             currentRate,
             newRate: currentRate,
-            effectiveDate: new Date().toISOString().split('T')[0]
+            effectiveDate: getSriLankaDate()
         });
         setShowIncrementModal(true);
     };
@@ -226,7 +227,7 @@ export default function EmployeesPage() {
             }
 
             const updatedHistory = [...currentHistory, newEntry];
-            const isEffectiveNow = new Date(effectiveDate) <= new Date();
+            const isEffectiveNow = effectiveDate <= getSriLankaDate();
             updatedEmployee = {
                 ...updatedEmployee,
                 rateHistory: updatedHistory,
@@ -247,7 +248,7 @@ export default function EmployeesPage() {
                     }
 
                     const updatedHistory = [...currentHistory, newEntry];
-                    const isEffectiveNow = new Date(effectiveDate) <= new Date();
+                    const isEffectiveNow = effectiveDate <= getSriLankaDate();
                     return {
                         ...r,
                         rateHistory: updatedHistory,
@@ -264,7 +265,7 @@ export default function EmployeesPage() {
         // Update local form data if we are currently editing this employee
         if (editingId === employeeId) {
             const isPrimary = roleName === 'primary';
-            const isEffectiveNow = new Date(effectiveDate) <= new Date();
+            const isEffectiveNow = effectiveDate <= getSriLankaDate();
 
             if (isEffectiveNow) {
                 if (isPrimary) {
@@ -423,7 +424,7 @@ export default function EmployeesPage() {
                                 <h2 className="modal-title">{editingId ? 'Edit Employee' : 'Add New Employee'}</h2>
                                 <p className="modal-subtitle">Keep workforce records accurate for attendance and payroll.</p>
                             </div>
-                            <button onClick={handleCloseModal} className="icon-button" type="button">
+                            <button onClick={handleCloseModal} className="icon-button" type="button" aria-label="Close">
                                 <X size={24} />
                             </button>
                         </div>
