@@ -24,6 +24,13 @@ export function AuthWrapper({ children }: { children: React.ReactNode }) {
         }
     }, [user, isLoading, isAuthPage, isPublicPage, path, router]);
 
+    if (isPublicPage) {
+        // Public pages render immediately; only hide auth pages once we know the user is signed in
+        // (the useEffect above redirects them to the dashboard).
+        if (!isLoading && user && isAuthPage) return null;
+        return <main className="w-full">{children}</main>;
+    }
+
     if (isLoading) {
         return (
             <div className="flex items-center justify-center" style={{ minHeight: '100vh', padding: '24px' }}>
@@ -37,12 +44,6 @@ export function AuthWrapper({ children }: { children: React.ReactNode }) {
                 </div>
             </div>
         );
-    }
-
-    if (isPublicPage) {
-        // Prevent flashing auth page if user is actually logged in (handled by useEffect redirect)
-        if (user && isAuthPage) return null;
-        return <main className="w-full">{children}</main>;
     }
 
     if (!user) return null;

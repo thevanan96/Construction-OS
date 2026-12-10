@@ -7,6 +7,7 @@ import { Plus, MapPin, Building, Edit, PauseCircle, CheckCircle2, RotateCcw, Pla
 import { Site } from '@/lib/types';
 import { getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
+import { getSriLankaDate } from '@/lib/dateUtils';
 
 type SiteStatus = NonNullable<Site['status']>;
 type SiteFilter = SiteStatus | 'all';
@@ -45,7 +46,7 @@ export default function SitesPage() {
     const activeCount = sites.filter(site => getSiteStatus(site) === 'active').length;
     const onHoldCount = sites.filter(site => getSiteStatus(site) === 'on-hold').length;
     const completedCount = sites.filter(site => getSiteStatus(site) === 'completed').length;
-    const today = new Date().toISOString().split('T')[0];
+    const today = getSriLankaDate();
     const todaysAttendance = attendance.filter(record => record.date === today);
     const todaySiteHours = todaysAttendance.reduce((sum, record) => sum + getAttendanceHours(record), 0);
     const visibleSites = selectedFilter === 'all'

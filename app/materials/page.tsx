@@ -340,7 +340,7 @@ export default function MaterialsPage() {
                                 <h2 className="modal-title">{editingMaterialId ? 'Edit Material' : 'Add Material'}</h2>
                                 <p className="modal-subtitle">Define a material to track stock for at a site.</p>
                             </div>
-                            <button onClick={handleCloseMaterialModal} className="icon-button" type="button">
+                            <button onClick={handleCloseMaterialModal} className="icon-button" type="button" aria-label="Close">
                                 <X size={24} />
                             </button>
                         </div>
@@ -432,7 +432,7 @@ export default function MaterialsPage() {
                                     {sites.find(s => s.id === detailMaterial.siteId)?.name || 'Unknown Site'} · On hand: {quantityOnHand(detailMaterial.id)} {detailMaterial.unit}
                                 </p>
                             </div>
-                            <button onClick={handleCloseDetail} className="icon-button" type="button">
+                            <button onClick={handleCloseDetail} className="icon-button" type="button" aria-label="Close">
                                 <X size={24} />
                             </button>
                         </div>
