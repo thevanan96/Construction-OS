@@ -5513,6 +5513,13 @@ a.dashboard-attention-row:hover {
   grid-column: 1 / -1;
 }
 
+/* Money gets a full row on narrow phones, so "Rs. 345,939,450" stays on one line. */
+@media (max-width: 520px) {
+  .dashboard-figure.is-wide {
+    grid-column: 1 / -1;
+  }
+}
+
 .dashboard-figure {
   position: relative;
   min-width: 0;

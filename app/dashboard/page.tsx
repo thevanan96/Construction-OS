@@ -212,6 +212,10 @@ export default function DashboardPage() {
   ];
 
   const hiddenSites = Math.max(0, activeSites - SITES_SHOWN);
+  // When loading failed, any figure built from the data could be wrong, so none are shown.
+  const showOwedFigure = hasActiveWorkers || youOwe > 0;
+  const showFigures = dataConfirmed && (hasActiveWorkers || showOwedFigure || paidAhead > 0);
+  const showTotals = dataConfirmed && (totalEarnings > 0 || totalPaid > 0);
 
   return (
     <div className="shell dashboard-page">
@@ -222,7 +226,9 @@ export default function DashboardPage() {
             ? `${isOffline ? 'Offline, showing figures loaded at' : 'Figures loaded at'} ${loadedAtLabel}`
             : dataLoadedAt
               ? `Last full load at ${loadedAtLabel}. The latest refresh failed.`
-              : 'Figures not loaded from the server yet'}
+              : dataLoadFailed
+                ? "Figures couldn't load"
+                : 'Figures not loaded from the server yet'}
         </p>
       </header>
 
@@ -252,7 +258,19 @@ export default function DashboardPage() {
 
       <div className="dashboard-layout">
         <div className="dashboard-main">
-          {hasActiveWorkers ? (
+          {!dataConfirmed ? (
+            <section className="dashboard-priority-panel" aria-labelledby="dashboard-attendance-heading">
+              <div className="dashboard-priority-copy">
+                <h2 id="dashboard-attendance-heading" className="dashboard-section-label">Attendance today</h2>
+                <p className="dashboard-priority-value">Not loaded</p>
+                <p>Today&apos;s attendance couldn&apos;t be checked. Retry above, or open Attendance to mark it as usual.</p>
+              </div>
+              <Link href="/attendance" className="btn btn-primary dashboard-priority-action">
+                <CalendarCheck size={17} aria-hidden="true" />
+                Open attendance
+              </Link>
+            </section>
+          ) : hasActiveWorkers ? (
             <section className="dashboard-priority-panel" aria-labelledby="dashboard-attendance-heading">
               <div className="dashboard-priority-copy">
                 <h2 id="dashboard-attendance-heading" className="dashboard-section-label">Attendance today</h2>
@@ -294,7 +312,7 @@ export default function DashboardPage() {
           <section className="panel dashboard-attention" aria-labelledby="dashboard-attention-heading">
             <h2 id="dashboard-attention-heading" className="dashboard-panel-title">Needs attention</h2>
 
-            {needsAttention.length === 0 && !dataConfirmed && (
+            {!dataConfirmed && (
               <div className="dashboard-attention-row warning">
                 <div>
                   <strong>Can&apos;t confirm yet</strong>
@@ -319,7 +337,7 @@ export default function DashboardPage() {
                 <CheckCircle2 size={22} aria-hidden="true" />
               </div>
             )}
-            {needsAttention.length > 0 && (
+            {dataConfirmed && needsAttention.length > 0 && (
               // role="list" keeps list semantics in Safari, which drops them when list-style is none.
               <ul className="dashboard-attention-items" role="list">
                 {needsAttention.map((item) => (
@@ -336,6 +354,7 @@ export default function DashboardPage() {
               </ul>
             )}
 
+            {showTotals && (
             <dl className="dashboard-totals">
               <div>
                 <dt>Total earned</dt>
@@ -346,6 +365,7 @@ export default function DashboardPage() {
                 <dd>{formatCurrency(totalPaid)}</dd>
               </div>
             </dl>
+            )}
             <Link href="/salary" className="btn btn-outline dashboard-attention-link">
               <Wallet size={17} aria-hidden="true" />
               Review payments
@@ -354,6 +374,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="dashboard-side">
+          {showFigures && (
           <section aria-labelledby="dashboard-figures-heading">
             <h2 id="dashboard-figures-heading" className="sr-only">Today&apos;s figures</h2>
             <div className="dashboard-figures">
@@ -374,26 +395,32 @@ export default function DashboardPage() {
                   note={`Across ${plural(sitesWithWorkersToday, 'site')}`}
                 />
               )}
+              {showOwedFigure && (
               <FigureCard
                 href="/salary"
                 label="You owe"
                 value={formatCurrency(youOwe)}
                 note={`${plural(workersOwed.length, 'worker')} with a balance`}
-                tone={dataConfirmed && youOwe > 0 ? 'danger' : 'default'}
+                tone={youOwe > 0 ? 'danger' : 'default'}
+                wide
               />
+              )}
               {paidAhead > 0 && (
                 <FigureCard
                   href="/salary"
                   label="Paid ahead"
                   value={formatCurrency(paidAhead)}
                   note={`${plural(workersPaidAhead.length, 'worker')} with advances`}
+                  wide
                   info="You've paid these workers more than they've earned so far, usually as an advance. The extra is used up as they work more days."
                 />
               )}
             </div>
           </section>
+          )}
 
           <SitesToday
+            known={dataConfirmed}
             activeSites={activeSites}
             sitesWithWorkersToday={sitesWithWorkersToday}
             rows={sitePulseRows}
@@ -421,7 +448,8 @@ function useIsWide(): boolean {
 type SiteRow = { site: { id: string; name: string; location: string }; workers: number; hours: number };
 
 /** Today's activity per active site. Collapsed on phones so the follow-ups stay near the top. */
-function SitesToday({ activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
+function SitesToday({ known, activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
+  known: boolean;
   activeSites: number;
   sitesWithWorkersToday: number;
   rows: SiteRow[];
@@ -430,9 +458,11 @@ function SitesToday({ activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
   const [open, setOpen] = useState(false);
   const isWide = useIsWide();
   const bodyId = useId();
-  const summary = activeSites === 0
-    ? 'No active sites'
-    : `${sitesWithWorkersToday} of ${plural(activeSites, 'active site')} with workers`;
+  const summary = !known
+    ? "Today's activity not loaded"
+    : activeSites === 0
+      ? 'No active sites'
+      : `${sitesWithWorkersToday} of ${plural(activeSites, 'active site')} with workers`;
   const expanded = isWide || open;
 
   return (
@@ -459,7 +489,11 @@ function SitesToday({ activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
       </h2>
 
       <div id={bodyId} className={`dashboard-sites-body ${expanded ? '' : 'is-collapsed'}`}>
-        {rows.length === 0 ? (
+        {!known ? (
+          <div className="dashboard-empty-note">
+            Sites and today&apos;s workers couldn&apos;t be loaded. <Link href="/sites">Open Sites</Link> to see them.
+          </div>
+        ) : rows.length === 0 ? (
           <div className="dashboard-empty-note">
             <Link href="/sites">Add an active site</Link> to see who is working where.
           </div>
@@ -481,7 +515,7 @@ function SitesToday({ activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
             ))}
           </ul>
         )}
-        {hiddenSites > 0 && (
+        {known && hiddenSites > 0 && (
           <Link href="/sites" className="dashboard-more-link">
             View all {activeSites} active sites
           </Link>
@@ -492,16 +526,18 @@ function SitesToday({ activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
 }
 
 /** A figure that opens the page behind it, with an optional plain-language explanation. */
-function FigureCard({ href, label, value, note, info, tone = 'default' }: {
+function FigureCard({ href, label, value, note, info, tone = 'default', wide = false }: {
   href: string;
   label: string;
   value: number | string;
   note: string;
   info?: string;
   tone?: 'default' | 'danger';
+  /** Money: takes a full row on narrow phones so large amounts don't break mid-number. */
+  wide?: boolean;
 }) {
   return (
-    <div className={`dashboard-figure ${tone === 'danger' ? 'is-danger' : ''}`}>
+    <div className={`dashboard-figure ${tone === 'danger' ? 'is-danger' : ''} ${wide ? 'is-wide' : ''}`}>
       <Link href={href} className="dashboard-figure-link">
         <span className="dashboard-figure-label">{label}</span>
         <span className="dashboard-figure-value">{value}</span>
