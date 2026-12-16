@@ -9,7 +9,7 @@ import { dequeue, enqueue, isNetworkFailure, loadQueue } from './offlineQueue';
 import { removeAttachment } from './storage';
 import { toast } from './feedback';
 import { planLimitFromError, reportWriteError, showLimitReached } from './limits';
-import { DEFAULT_ENTITLEMENTS, type Entitlements } from './plans';
+import { DEFAULT_ENTITLEMENTS, EARLY_ACCESS_ENTITLEMENTS, type Entitlements } from './plans';
 
 type StoredRole = {
     role: string;
@@ -257,7 +257,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [isLoading, setIsLoading] = useState(true);
     const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
     const [pendingSyncCount, setPendingSyncCount] = useState(0);
-    const [entitlements, setEntitlements] = useState<Entitlements>(DEFAULT_ENTITLEMENTS);
+    const [entitlements, setEntitlements] = useState<Entitlements>(EARLY_ACCESS_ENTITLEMENTS);
     const [dataLoadedAt, setDataLoadedAt] = useState<Date | null>(null);
     const [dataLoadFailed, setDataLoadFailed] = useState(false);
 
@@ -265,7 +265,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const { data, error } = await supabase.rpc('my_entitlements');
         if (error || !data) {
             if (error) console.warn('Could not load plan:', error.message);
-            return entitlements;
+            // No plan from the database: keep everything unlocked rather than guess "Free".
+            setEntitlements(EARLY_ACCESS_ENTITLEMENTS);
+            return EARLY_ACCESS_ENTITLEMENTS;
         }
         const next = { ...DEFAULT_ENTITLEMENTS, ...(data as Partial<Entitlements>) };
         setEntitlements(next);
@@ -380,7 +382,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setMaterials([]);
                 setMaterialTransactions([]);
                 setSites([]);
-                setEntitlements(DEFAULT_ENTITLEMENTS);
+                setEntitlements(EARLY_ACCESS_ENTITLEMENTS);
                 setDataLoadedAt(null);
                 setDataLoadFailed(false);
             }
@@ -1363,7 +1365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setMaterials([]);
         setMaterialTransactions([]);
         setSites([]);
-        setEntitlements(DEFAULT_ENTITLEMENTS);
+        setEntitlements(EARLY_ACCESS_ENTITLEMENTS);
 
         // 2. Clear Supabase session (fire and forget)
         supabase.auth.signOut().catch(err => console.error('SignOut Error:', err));

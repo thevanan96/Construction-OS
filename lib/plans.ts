@@ -151,6 +151,17 @@ export const DEFAULT_ENTITLEMENTS: Entitlements = {
     activeWorkers: 0,
 };
 
+/**
+ * Used until the company's plan is loaded, and whenever it can't be (for example before
+ * v12_billing.sql is applied). Plans aren't final yet, so nothing is locked by default:
+ * the same complimentary Business access the billing script gives early-access accounts.
+ */
+export const EARLY_ACCESS_ENTITLEMENTS: Entitlements = {
+    ...DEFAULT_ENTITLEMENTS,
+    plan: 'business',
+    source: 'complimentary',
+};
+
 /** Whole days from now until an ISO date (0 if past). */
 export function daysUntil(value: string | null): number {
     if (!value) return 0;
