@@ -1,12 +1,33 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, type ElementType } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from '@/lib/store';
-import { AlertTriangle, Banknote, Building, CalendarCheck, CheckCircle2, Clock, FileText, HandCoins, Receipt, RefreshCw, UserCheck, UserPlus, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, CalendarCheck, CheckCircle2, ChevronDown, HandCoins, Receipt, RefreshCw, UserPlus, Users, Wallet } from 'lucide-react';
 import { calculateAttendanceRecordsEarnings, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
-import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
+import { getSriLankaDate } from '@/lib/dateUtils';
+
+const SITES_SHOWN = 4;
+
+/** "Wednesday, 16 December" for a YYYY-MM-DD date, without timezone drift. */
+function formatDayHeading(value: string): string {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'UTC',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function formatHours(hours: number): string {
+  return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
+}
+
+function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 
 export default function DashboardPage() {
   const {
@@ -79,11 +100,14 @@ export default function DashboardPage() {
     return onHand <= material.reorderPoint;
   });
   const activeSiteRecords = sites.filter((site) => (site.status || 'active') === 'active');
-  const onHoldSites = sites.filter((site) => site.status === 'on-hold').length;
   const activeSites = activeSiteRecords.length;
   const activeEmployees = activeEmployeeRecords.length;
   const hasActiveWorkers = activeEmployees > 0;
-  const sitePulseRows = activeSiteRecords.slice(0, 4).map((site) => {
+  const unmarkedWorkers = employeeDayStats.filter((item) => !item.marked).map((item) => item.employee);
+  const unmarkedDetail = `${unmarkedWorkers.slice(0, 2).map((employee) => employee.name).join(', ')}${
+    unmarkedWorkers.length > 2 ? ` +${unmarkedWorkers.length - 2} more` : ''}`;
+  const sitesWithWorkersToday = activeSiteRecords.filter((site) => todaysAttendance.some((record) => record.site === site.id)).length;
+  const sitePulseRows = activeSiteRecords.slice(0, SITES_SHOWN).map((site) => {
     const records = todaysAttendance.filter((record) => record.site === site.id);
     const workers = new Set(records.map((record) => record.employeeId)).size;
     const hours = records.reduce((sum, record) => sum + getAttendanceHours(record), 0);
@@ -101,7 +125,7 @@ export default function DashboardPage() {
     needsAttention.push({
       key: 'unmarked',
       label: 'Attendance not marked',
-      detail: `${markedToday} of ${activeEmployees} active workers marked today`,
+      detail: unmarkedDetail,
       value: notMarkedToday,
       href: '/attendance',
       tone: 'warning',
@@ -179,6 +203,7 @@ export default function DashboardPage() {
     });
   }
 
+
   const quickActions = [
     { href: '/attendance', label: 'Mark attendance', icon: CalendarCheck, primary: true },
     { href: '/salary', label: 'Pay worker', icon: HandCoins },
@@ -186,21 +211,19 @@ export default function DashboardPage() {
     { href: '/employees', label: 'Add worker', icon: UserPlus },
   ];
 
+  const hiddenSites = Math.max(0, activeSites - SITES_SHOWN);
+
   return (
     <div className="shell dashboard-page">
-      <header className="page-header dashboard-header">
-        <div>
-          <div className="page-kicker">Today&apos;s operations</div>
-          <h1 className="page-title">Workforce overview</h1>
-          <p className="page-subtitle">Track attendance completion, active sites, and payment exposure for {formatDisplayDate(today)}.</p>
-          <p className="dashboard-freshness" aria-live="polite">
-            {dataConfirmed
-              ? `${isOffline ? 'Offline · showing figures loaded at' : 'Figures loaded at'} ${loadedAtLabel}`
-              : dataLoadedAt
-                ? `Last full load at ${loadedAtLabel} · latest refresh failed`
-                : 'Figures not loaded from the server yet'}
-          </p>
-        </div>
+      <header className="dashboard-header">
+        <h1 className="dashboard-day">{formatDayHeading(today)}</h1>
+        <p className="dashboard-freshness" aria-live="polite">
+          {dataConfirmed
+            ? `${isOffline ? 'Offline, showing figures loaded at' : 'Figures loaded at'} ${loadedAtLabel}`
+            : dataLoadedAt
+              ? `Last full load at ${loadedAtLabel}. The latest refresh failed.`
+              : 'Figures not loaded from the server yet'}
+        </p>
       </header>
 
       {!dataConfirmed && (
@@ -218,7 +241,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <nav className="dashboard-quick-actions mb-6" aria-label="Quick actions">
+      <nav className="dashboard-quick-actions" aria-label="Quick actions">
         {quickActions.map(({ href, label, icon: Icon, primary }) => (
           <Link key={label} href={href} className={`dashboard-quick-action ${primary ? 'primary' : ''}`}>
             <Icon size={22} />
@@ -227,222 +250,305 @@ export default function DashboardPage() {
         ))}
       </nav>
 
-      {hasActiveWorkers ? (
-        <section className="dashboard-priority-panel mb-6" aria-labelledby="dashboard-attendance-heading">
-          <div>
-            <h2 id="dashboard-attendance-heading" className="page-kicker">Attendance today</h2>
-            <p className="dashboard-priority-value">{attendanceCompletion}% marked</p>
-            <p>{markedToday} of {activeEmployees} active workers marked today</p>
-          </div>
-          <div className="dashboard-progress-track" aria-hidden="true">
-            <div className="dashboard-progress-fill" style={{ width: `${attendanceCompletion}%` }} />
-          </div>
-        </section>
-      ) : (
-        <section className="dashboard-priority-panel dashboard-empty-workers mb-6">
-          <div>
-            <div className="page-kicker">{employees.length > 0 ? 'No active workers' : 'Get started'}</div>
-            <h2>{employees.length > 0 ? 'Reactivate or add a worker' : 'Add your first worker'}</h2>
-            <p>
-              {employees.length > 0
-                ? 'All your workers are marked inactive. Attendance, hours and pay show here once a worker is active.'
-                : 'Attendance, hours and pay show here once you add your crew.'}
-            </p>
-          </div>
-          <Link href="/employees" className="btn btn-primary">
-            <Users size={17} aria-hidden="true" />
-            {employees.length > 0 ? 'Go to workers' : 'Add worker'}
-          </Link>
-        </section>
-      )}
-
-      <section className={`metric-grid dashboard-metric-grid mb-6 ${hasActiveWorkers ? '' : 'dashboard-metric-grid-3'}`}>
-        {hasActiveWorkers && (
-          <MetricCard
-            title="Full Days Today"
-            value={presentToday}
-            note={`${halfDayToday} partial (under 10.5 h), ${absentToday} absent`}
-            icon={UserCheck}
-            tone="success"
-          />
-        )}
-        <MetricCard
-          title="Active Sites"
-          value={activeSites}
-          note={`${onHoldSites} on hold, ${sites.length} total`}
-          icon={Building}
-          tone="info"
-        />
-        <MetricCard
-          title="You Owe"
-          value={formatCurrency(youOwe)}
-          note={`${workersOwed.length} worker${workersOwed.length === 1 ? '' : 's'} with a balance`}
-          icon={Banknote}
-          tone={!dataConfirmed ? 'default' : youOwe > 0 ? 'danger' : 'success'}
-        />
-        <MetricCard
-          title="Paid Ahead"
-          value={formatCurrency(paidAhead)}
-          note={`${workersPaidAhead.length} worker${workersPaidAhead.length === 1 ? '' : 's'} with advances not worked off`}
-          icon={Wallet}
-          tone="info"
-        />
-      </section>
-
-      <section className="content-grid">
-        <div className="panel">
-          <div className="section-header mb-4">
-            <div>
-              <h2 className="text-xl font-bold">Today&apos;s Site Pulse</h2>
-              <p className="page-subtitle">Active sites with workers and hours logged today</p>
-            </div>
-            <div className="soft-icon primary">
-              <Clock size={20} />
-            </div>
-          </div>
-
-          <div className="list-stack">
-            <div className="detail-row">
-              <span>Employees marked</span>
-              <strong>{markedToday} / {activeEmployees}</strong>
-            </div>
-            <div className="detail-row">
-              <span>Total hours logged</span>
-              <strong>{totalHoursToday.toFixed(1)} hrs</strong>
-            </div>
-            <div className="detail-row">
-              <span>Sites available</span>
-              <strong>{sites.length}</strong>
-            </div>
-            <div className="divider" />
-            {sitePulseRows.length === 0 ? (
-              <div className="dashboard-empty-note">
-                Add active sites to see today&apos;s site pulse.
+      <div className="dashboard-layout">
+        <div className="dashboard-main">
+          {hasActiveWorkers ? (
+            <section className="dashboard-priority-panel" aria-labelledby="dashboard-attendance-heading">
+              <div className="dashboard-priority-copy">
+                <h2 id="dashboard-attendance-heading" className="dashboard-section-label">Attendance today</h2>
+                <p className="dashboard-priority-value">{attendanceCompletion}% marked</p>
+                <p>
+                  {notMarkedToday === 0
+                    ? `All ${plural(activeEmployees, 'active worker')} marked, ${formatHours(totalHoursToday)} logged`
+                    : `${markedToday} of ${plural(activeEmployees, 'active worker')} marked`}
+                </p>
               </div>
-            ) : (
-              <div className="dashboard-site-list">
-                {sitePulseRows.map(({ site, workers, hours }) => (
-                  <Link href="/sites" className="dashboard-site-row" key={site.id}>
-                    <div>
-                      <strong>{site.name}</strong>
-                      <span>{site.location}</span>
-                    </div>
-                    <div>
-                      <strong>{workers}</strong>
-                      <span>{hours.toFixed(1)} hrs</span>
-                    </div>
-                  </Link>
-                ))}
+              {notMarkedToday > 0 && (
+                <Link href="/attendance" className="btn btn-primary dashboard-priority-action">
+                  <CalendarCheck size={17} aria-hidden="true" />
+                  Mark {notMarkedToday} remaining
+                </Link>
+              )}
+              <div className="dashboard-progress-track" aria-hidden="true">
+                <div className="dashboard-progress-fill" style={{ width: `${attendanceCompletion}%` }} />
               </div>
-            )}
-            <div className="divider" />
-            <div className="toolbar">
-              <Link href="/reports" className="btn btn-outline">
-                <FileText size={17} />
-                Build Report
+            </section>
+          ) : (
+            <section className="dashboard-priority-panel" aria-labelledby="dashboard-attendance-heading">
+              <div className="dashboard-priority-copy">
+                <p className="dashboard-section-label">{employees.length > 0 ? 'No active workers' : 'Get started'}</p>
+                <h2 id="dashboard-attendance-heading">{employees.length > 0 ? 'Reactivate or add a worker' : 'Add your first worker'}</h2>
+                <p>
+                  {employees.length > 0
+                    ? 'All your workers are marked inactive. Attendance, hours and pay show here once a worker is active.'
+                    : 'Attendance, hours and pay show here once you add your crew.'}
+                </p>
+              </div>
+              <Link href="/employees" className="btn btn-primary dashboard-priority-action">
+                <Users size={17} aria-hidden="true" />
+                {employees.length > 0 ? 'Go to workers' : 'Add worker'}
               </Link>
-            </div>
-          </div>
-        </div>
+            </section>
+          )}
 
-        <div className="panel">
-          <div className="section-header mb-4">
-            <div>
-              <h2 className="text-xl font-bold">Needs Attention</h2>
-              <p className="page-subtitle">The highest-priority follow-ups for today</p>
-            </div>
-            <div className="soft-icon warning">
-              <AlertTriangle size={20} />
-            </div>
-          </div>
+          <section className="panel dashboard-attention" aria-labelledby="dashboard-attention-heading">
+            <h2 id="dashboard-attention-heading" className="dashboard-panel-title">Needs attention</h2>
 
-          <div className="dashboard-attention-list">
             {needsAttention.length === 0 && !dataConfirmed && (
               <div className="dashboard-attention-row warning">
                 <div>
-                  <span>Can&apos;t confirm</span>
-                  <strong>Figures haven&apos;t fully loaded, so follow-ups can&apos;t be checked yet</strong>
+                  <strong>Can&apos;t confirm yet</strong>
+                  <span>Figures haven&apos;t fully loaded, so follow-ups can&apos;t be checked</span>
                 </div>
               </div>
             )}
             {needsAttention.length === 0 && dataConfirmed && !hasActiveWorkers && (
               <div className="dashboard-attention-row info">
                 <div>
-                  <span>Nothing to follow up yet</span>
-                  <strong>Add an active worker to start tracking attendance and pay</strong>
+                  <strong>Nothing to follow up yet</strong>
+                  <span>Add an active worker to start tracking attendance and pay</span>
                 </div>
               </div>
             )}
             {needsAttention.length === 0 && dataConfirmed && hasActiveWorkers && (
               <div className="dashboard-attention-row success">
                 <div>
-                  <span>All clear</span>
-                  <strong>Attendance marked, no balances owed, stock above reorder levels</strong>
+                  <strong>All clear</strong>
+                  <span>Attendance marked, no balances owed, stock above reorder levels</span>
                 </div>
                 <CheckCircle2 size={22} aria-hidden="true" />
               </div>
             )}
             {needsAttention.length > 0 && (
               // role="list" keeps list semantics in Safari, which drops them when list-style is none.
-              <ul className="dashboard-attention-items" role="list" aria-label="Follow-ups for today">
+              <ul className="dashboard-attention-items" role="list">
                 {needsAttention.map((item) => (
                   <li key={item.key}>
                     <Link href={item.href} className={`dashboard-attention-row ${item.tone}`}>
                       <div>
-                        <span>{item.label}</span>
-                        <strong>{item.detail}</strong>
+                        <strong>{item.label}</strong>
+                        <span>{item.detail}</span>
                       </div>
-                      <strong>{item.value}</strong>
+                      <strong className="dashboard-attention-value">{item.value}</strong>
                     </Link>
                   </li>
                 ))}
               </ul>
             )}
-            <div className="divider" />
-            <div className="list-stack">
-              <div className="detail-row">
-                <span>Total earned</span>
-                <strong>{formatCurrency(totalEarnings)}</strong>
+
+            <dl className="dashboard-totals">
+              <div>
+                <dt>Total earned</dt>
+                <dd>{formatCurrency(totalEarnings)}</dd>
               </div>
-              <div className="detail-row">
-                <span>Total paid</span>
-                <strong>{formatCurrency(totalPaid)}</strong>
+              <div>
+                <dt>Total paid</dt>
+                <dd>{formatCurrency(totalPaid)}</dd>
               </div>
-              <div className="detail-row">
-                <span>You owe now</span>
-                <strong>{formatCurrency(youOwe)}</strong>
-              </div>
-              <Link href="/salary" className="btn btn-outline">
-                <Wallet size={17} />
-                Review Payments
-              </Link>
-            </div>
-          </div>
+            </dl>
+            <Link href="/salary" className="btn btn-outline dashboard-attention-link">
+              <Wallet size={17} aria-hidden="true" />
+              Review payments
+            </Link>
+          </section>
         </div>
-      </section>
+
+        <div className="dashboard-side">
+          <section aria-labelledby="dashboard-figures-heading">
+            <h2 id="dashboard-figures-heading" className="sr-only">Today&apos;s figures</h2>
+            <div className="dashboard-figures">
+              {hasActiveWorkers && (
+                <FigureCard
+                  href="/attendance"
+                  label="Full days today"
+                  value={presentToday}
+                  note={`${halfDayToday} partial, ${absentToday} absent`}
+                  info="A full day is 10.5 hours or more, including the 30-minute break. Partial means some hours were logged, but fewer than 10.5."
+                />
+              )}
+              {hasActiveWorkers && (
+                <FigureCard
+                  href="/attendance"
+                  label="Hours logged today"
+                  value={formatHours(totalHoursToday)}
+                  note={`Across ${plural(sitesWithWorkersToday, 'site')}`}
+                />
+              )}
+              <FigureCard
+                href="/salary"
+                label="You owe"
+                value={formatCurrency(youOwe)}
+                note={`${plural(workersOwed.length, 'worker')} with a balance`}
+                tone={dataConfirmed && youOwe > 0 ? 'danger' : 'default'}
+              />
+              {paidAhead > 0 && (
+                <FigureCard
+                  href="/salary"
+                  label="Paid ahead"
+                  value={formatCurrency(paidAhead)}
+                  note={`${plural(workersPaidAhead.length, 'worker')} with advances`}
+                  info="You've paid these workers more than they've earned so far, usually as an advance. The extra is used up as they work more days."
+                />
+              )}
+            </div>
+          </section>
+
+          <SitesToday
+            activeSites={activeSites}
+            sitesWithWorkersToday={sitesWithWorkersToday}
+            rows={sitePulseRows}
+            hiddenSites={hiddenSites}
+          />
+        </div>
+      </div>
     </div>
   );
 }
 
-function MetricCard({ title, value, note, icon: Icon, tone = 'default' }: {
-  title: string;
-  value: number | string;
-  note: string;
-  icon: ElementType;
-  tone?: 'default' | 'success' | 'info' | 'danger' | 'warning';
+/** True at the two-column desktop width (matches the 900px breakpoint in globals.css). */
+function useIsWide(): boolean {
+  const [isWide, setIsWide] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 900px)');
+    const update = () => setIsWide(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return isWide;
+}
+
+type SiteRow = { site: { id: string; name: string; location: string }; workers: number; hours: number };
+
+/** Today's activity per active site. Collapsed on phones so the follow-ups stay near the top. */
+function SitesToday({ activeSites, sitesWithWorkersToday, rows, hiddenSites }: {
+  activeSites: number;
+  sitesWithWorkersToday: number;
+  rows: SiteRow[];
+  hiddenSites: number;
 }) {
-  const iconClass = tone === 'danger' ? 'soft-icon danger' : tone === 'info' ? 'soft-icon info' : tone === 'success' ? 'soft-icon' : tone === 'warning' ? 'soft-icon warning' : 'soft-icon primary';
+  const [open, setOpen] = useState(false);
+  const isWide = useIsWide();
+  const bodyId = useId();
+  const summary = activeSites === 0
+    ? 'No active sites'
+    : `${sitesWithWorkersToday} of ${plural(activeSites, 'active site')} with workers`;
+  const expanded = isWide || open;
 
   return (
-    <div className={`card metric-card card-interactive metric-card-${tone}`}>
-      <div>
-        <p className="metric-label">{title}</p>
-        <p className="metric-value">{value}</p>
-        <p className="metric-note">{note}</p>
+    <section className="panel dashboard-sites" aria-labelledby={`${bodyId}-heading`}>
+      <h2 id={`${bodyId}-heading`} className="dashboard-sites-heading">
+        {isWide ? (
+          <span className="dashboard-sites-toggle">
+            <span className="dashboard-panel-title">Sites today</span>{' '}
+            <span className="dashboard-sites-summary">{summary}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="dashboard-sites-toggle"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="dashboard-panel-title">Sites today</span>{' '}
+            <span className="dashboard-sites-summary">{summary}</span>
+            <ChevronDown size={18} className={`dashboard-sites-chevron ${open ? 'open' : ''}`} aria-hidden="true" />
+          </button>
+        )}
+      </h2>
+
+      <div id={bodyId} className={`dashboard-sites-body ${expanded ? '' : 'is-collapsed'}`}>
+        {rows.length === 0 ? (
+          <div className="dashboard-empty-note">
+            <Link href="/sites">Add an active site</Link> to see who is working where.
+          </div>
+        ) : (
+          <ul className="dashboard-site-list" role="list">
+            {rows.map(({ site, workers, hours }) => (
+              <li key={site.id}>
+                <Link href={`/sites#site-${site.id}`} className="dashboard-site-row">
+                  <div>
+                    <strong>{site.name}</strong>
+                    <span>{site.location}</span>
+                  </div>
+                  <div className="dashboard-site-stats">
+                    <strong>{plural(workers, 'worker')}</strong>
+                    <span>{formatHours(hours)}</span>
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        {hiddenSites > 0 && (
+          <Link href="/sites" className="dashboard-more-link">
+            View all {activeSites} active sites
+          </Link>
+        )}
       </div>
-      <div className={iconClass}>
-        <Icon size={21} />
-      </div>
+    </section>
+  );
+}
+
+/** A figure that opens the page behind it, with an optional plain-language explanation. */
+function FigureCard({ href, label, value, note, info, tone = 'default' }: {
+  href: string;
+  label: string;
+  value: number | string;
+  note: string;
+  info?: string;
+  tone?: 'default' | 'danger';
+}) {
+  return (
+    <div className={`dashboard-figure ${tone === 'danger' ? 'is-danger' : ''}`}>
+      <Link href={href} className="dashboard-figure-link">
+        <span className="dashboard-figure-label">{label}</span>
+        <span className="dashboard-figure-value">{value}</span>
+        <span className="dashboard-figure-note">{note}</span>
+      </Link>
+      {info && <InfoTip label={label} text={info} />}
     </div>
+  );
+}
+
+/** A small "?" button that shows one line of explanation. Closes on Escape or an outside click. */
+function InfoTip({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const tipId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <span className="dashboard-info" ref={ref}>
+      <button
+        type="button"
+        className="dashboard-info-button"
+        aria-label={`What does "${label}" mean?`}
+        aria-expanded={open}
+        aria-controls={tipId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        ?
+      </button>
+      <span id={tipId} role="note" className="dashboard-info-text" hidden={!open}>
+        {text}
+      </span>
+    </span>
   );
 }

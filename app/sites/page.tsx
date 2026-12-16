@@ -283,7 +283,7 @@ export default function SitesPage() {
                         const siteHours = siteRecords.reduce((sum, record) => sum + getAttendanceHours(record), 0);
 
                         return (
-                        <div key={site.id} className={`card card-interactive site-card ${meta.cardClass}`}>
+                        <div key={site.id} id={`site-${site.id}`} className={`card card-interactive site-card ${meta.cardClass}`}>
                             <div className="site-card-top">
                                 <div className="min-w-0">
                                     <div className={`soft-icon mb-3 ${status === 'active' ? 'primary' : status === 'completed' ? 'info' : 'warning'}`}>
