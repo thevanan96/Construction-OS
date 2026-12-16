@@ -29,6 +29,12 @@ interface AppContextType {
     isLoading: boolean;
     isOffline: boolean;
     pendingSyncCount: number;
+    /** When business data last loaded in full from the server; null until the first full load. */
+    dataLoadedAt: Date | null;
+    /** True when the most recent data load failed for at least one table. */
+    dataLoadFailed: boolean;
+    /** Re-fetch all business data; resolves true when every table loaded. */
+    reloadData: () => Promise<boolean>;
     /** The company's plan as the database enforces it. */
     entitlements: Entitlements;
     refreshEntitlements: () => Promise<Entitlements>;
@@ -252,6 +258,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
     const [pendingSyncCount, setPendingSyncCount] = useState(0);
     const [entitlements, setEntitlements] = useState<Entitlements>(DEFAULT_ENTITLEMENTS);
+    const [dataLoadedAt, setDataLoadedAt] = useState<Date | null>(null);
+    const [dataLoadFailed, setDataLoadFailed] = useState(false);
 
     async function refreshEntitlements(): Promise<Entitlements> {
         const { data, error } = await supabase.rpc('my_entitlements');
@@ -264,8 +272,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return next;
     }
 
-    async function fetchData() {
+    async function fetchData(): Promise<boolean> {
         // Parallel Fetch for Performance
+        let results;
+        try {
+            results = await Promise.all([
+            supabase.from('employees').select('*').order('created_at', { ascending: false }),
+            supabase.from('sites').select('*').order('created_at', { ascending: false }),
+            supabase.from('attendance').select('*').order('date', { ascending: false }),
+            supabase.from('payments').select('*').order('date', { ascending: false }),
+            supabase.from('expenses').select('*').order('date', { ascending: false }),
+            supabase.from('materials').select('*').order('created_at', { ascending: false }),
+            supabase.from('material_transactions').select('*').order('date', { ascending: false })
+            ]);
+        } catch (err) {
+            console.error('Error loading data:', err);
+            setDataLoadFailed(true);
+            return false;
+        }
+
         const [
             { data: empData },
             { data: siteData },
@@ -274,15 +299,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             { data: expData },
             { data: matData },
             { data: matTxnData }
-        ] = await Promise.all([
-            supabase.from('employees').select('*').order('created_at', { ascending: false }),
-            supabase.from('sites').select('*').order('created_at', { ascending: false }),
-            supabase.from('attendance').select('*').order('date', { ascending: false }),
-            supabase.from('payments').select('*').order('date', { ascending: false }),
-            supabase.from('expenses').select('*').order('date', { ascending: false }),
-            supabase.from('materials').select('*').order('created_at', { ascending: false }),
-            supabase.from('material_transactions').select('*').order('date', { ascending: false })
-        ]);
+        ] = results;
 
         if (empData) {
             setEmployees(empData.map(mapEmployeeRow));
@@ -311,7 +328,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (matTxnData) {
             setMaterialTransactions(matTxnData.map(mapMaterialTransactionRow));
         }
+
+        const failed = results.filter((result) => result.error);
+        if (failed.length > 0) {
+            failed.forEach((result) => console.error('Error loading data:', result.error));
+            setDataLoadFailed(true);
+            return false;
+        }
+        setDataLoadFailed(false);
+        setDataLoadedAt(new Date());
+        return true;
     }
+
+    const reloadData = () => fetchData();
 
     // Initial Data Fetch & Auth Subscription
     useEffect(() => {
@@ -352,6 +381,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setMaterialTransactions([]);
                 setSites([]);
                 setEntitlements(DEFAULT_ENTITLEMENTS);
+                setDataLoadedAt(null);
+                setDataLoadFailed(false);
             }
             setIsLoading(false);
         };
@@ -1345,6 +1376,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return (
         <AppContext.Provider value={{
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
+            dataLoadedAt, dataLoadFailed, reloadData,
             entitlements, refreshEntitlements,
             addEmployee, updateEmployee, deleteEmployee, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,

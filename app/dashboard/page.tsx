@@ -1,15 +1,33 @@
 'use client';
 
 import Link from 'next/link';
-import type { ElementType } from 'react';
+import { useState, type ElementType } from 'react';
 import { useApp } from '@/lib/store';
-import { AlertTriangle, Banknote, Building, CalendarCheck, CheckCircle2, Clock, FileText, HandCoins, Receipt, UserCheck, UserPlus, Wallet } from 'lucide-react';
+import { AlertTriangle, Banknote, Building, CalendarCheck, CheckCircle2, Clock, FileText, HandCoins, Receipt, RefreshCw, UserCheck, UserPlus, Users, Wallet } from 'lucide-react';
 import { calculateAttendanceRecordsEarnings, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 
 export default function DashboardPage() {
-  const { employees, attendance, payments, sites, materials, materialTransactions } = useApp();
+  const {
+    employees, attendance, payments, sites, materials, materialTransactions,
+    isOffline, dataLoadedAt, dataLoadFailed, reloadData,
+  } = useApp();
+  const [isRetrying, setIsRetrying] = useState(false);
+  // Only treat figures as trustworthy once every table has loaded from the server.
+  const dataConfirmed = dataLoadedAt !== null && !dataLoadFailed;
+  const loadedAtLabel = dataLoadedAt
+    ? dataLoadedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Colombo' })
+    : null;
+
+  const handleRetry = async () => {
+    setIsRetrying(true);
+    try {
+      await reloadData();
+    } finally {
+      setIsRetrying(false);
+    }
+  };
 
   const today = getSriLankaDate();
   const todaysAttendance = attendance.filter((record) => record.date === today);
@@ -22,7 +40,8 @@ export default function DashboardPage() {
   });
   const presentToday = employeeDayStats.filter((item) => item.hours >= 10.5).length;
   const halfDayToday = employeeDayStats.filter((item) => item.hours > 0 && item.hours < 10.5).length;
-  const absentToday = employeeDayStats.filter((item) => item.hasAbsentOnly).length;
+  const absentWorkers = employeeDayStats.filter((item) => item.hasAbsentOnly).map((item) => item.employee);
+  const absentToday = absentWorkers.length;
   const totalHoursToday = todaysAttendance.reduce((sum, record) => sum + getAttendanceHours(record), 0);
   const markedToday = employeeDayStats.filter((item) => item.marked).length;
   const notMarkedToday = Math.max(0, activeEmployeeRecords.length - markedToday);
@@ -63,6 +82,7 @@ export default function DashboardPage() {
   const onHoldSites = sites.filter((site) => site.status === 'on-hold').length;
   const activeSites = activeSiteRecords.length;
   const activeEmployees = activeEmployeeRecords.length;
+  const hasActiveWorkers = activeEmployees > 0;
   const sitePulseRows = activeSiteRecords.slice(0, 4).map((site) => {
     const records = todaysAttendance.filter((record) => record.site === site.id);
     const workers = new Set(records.map((record) => record.employeeId)).size;
@@ -88,16 +108,19 @@ export default function DashboardPage() {
     });
   }
   if (absentToday > 0) {
+    const names = absentWorkers.slice(0, 2).map((employee) => employee.name).join(', ');
+    const more = absentToday > 2 ? ` +${absentToday - 2} more` : '';
     needsAttention.push({
       key: 'absent',
       label: 'Absent today',
-      detail: `${halfDayToday} half-day records`,
+      detail: `${names}${more}`,
       value: absentToday,
       href: '/attendance',
       tone: 'danger',
     });
   }
-  workersOwed.slice(0, 3).forEach((item) => {
+  const owedShown = 3;
+  workersOwed.slice(0, owedShown).forEach((item) => {
     needsAttention.push({
       key: `owed-${item.employee.id}`,
       label: `You owe ${item.employee.name}`,
@@ -107,6 +130,18 @@ export default function DashboardPage() {
       tone: 'danger',
     });
   });
+  if (workersOwed.length > owedShown) {
+    const hidden = workersOwed.slice(owedShown);
+    const hiddenTotal = hidden.reduce((sum, item) => sum + item.balance, 0);
+    needsAttention.push({
+      key: 'owed-more',
+      label: `${hidden.length} more worker${hidden.length === 1 ? '' : 's'} owed`,
+      detail: 'See every balance on Payments',
+      value: formatCurrency(hiddenTotal),
+      href: '/salary',
+      tone: 'danger',
+    });
+  }
   if (workersPaidAhead.length > 0) {
     const names = workersPaidAhead.slice(0, 2).map((item) => item.employee.name).join(', ');
     const more = workersPaidAhead.length > 2 ? ` +${workersPaidAhead.length - 2} more` : '';
@@ -158,8 +193,30 @@ export default function DashboardPage() {
           <div className="page-kicker">Today&apos;s operations</div>
           <h1 className="page-title">Workforce overview</h1>
           <p className="page-subtitle">Track attendance completion, active sites, and payment exposure for {formatDisplayDate(today)}.</p>
+          <p className="dashboard-freshness" aria-live="polite">
+            {dataConfirmed
+              ? `${isOffline ? 'Offline · showing figures loaded at' : 'Figures loaded at'} ${loadedAtLabel}`
+              : dataLoadedAt
+                ? `Last full load at ${loadedAtLabel} · latest refresh failed`
+                : 'Figures not loaded from the server yet'}
+          </p>
         </div>
       </header>
+
+      {!dataConfirmed && (
+        <div className="plan-alert plan-alert-danger dashboard-load-alert" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <span>
+            {isOffline
+              ? "You're offline and some figures couldn't load. Totals below may be missing or out of date, so don't use them to pay workers until they refresh."
+              : "Some figures couldn't load. Totals below may be missing or out of date, so don't use them to pay workers until they refresh."}
+          </span>
+          <button type="button" className="btn btn-outline btn-sm" onClick={handleRetry} disabled={isRetrying}>
+            <RefreshCw size={15} className={isRetrying ? 'sync-status-spin' : undefined} aria-hidden="true" />
+            {isRetrying ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
 
       <nav className="dashboard-quick-actions mb-6" aria-label="Quick actions">
         {quickActions.map(({ href, label, icon: Icon, primary }) => (
@@ -170,25 +227,45 @@ export default function DashboardPage() {
         ))}
       </nav>
 
-      <section className="dashboard-priority-panel mb-6">
-        <div>
-          <div className="page-kicker">Attendance completion</div>
-          <h2>{attendanceCompletion}% marked</h2>
-          <p>{markedToday} of {activeEmployees} active workers marked today</p>
-        </div>
-        <div className="dashboard-progress-track" aria-hidden="true">
-          <div className="dashboard-progress-fill" style={{ width: `${attendanceCompletion}%` }} />
-        </div>
-      </section>
+      {hasActiveWorkers ? (
+        <section className="dashboard-priority-panel mb-6">
+          <div>
+            <div className="page-kicker">Attendance completion</div>
+            <h2>{attendanceCompletion}% marked</h2>
+            <p>{markedToday} of {activeEmployees} active workers marked today</p>
+          </div>
+          <div className="dashboard-progress-track" aria-hidden="true">
+            <div className="dashboard-progress-fill" style={{ width: `${attendanceCompletion}%` }} />
+          </div>
+        </section>
+      ) : (
+        <section className="dashboard-priority-panel dashboard-empty-workers mb-6">
+          <div>
+            <div className="page-kicker">{employees.length > 0 ? 'No active workers' : 'Get started'}</div>
+            <h2>{employees.length > 0 ? 'Reactivate or add a worker' : 'Add your first worker'}</h2>
+            <p>
+              {employees.length > 0
+                ? 'All your workers are marked inactive. Attendance, hours and pay show here once a worker is active.'
+                : 'Attendance, hours and pay show here once you add your crew.'}
+            </p>
+          </div>
+          <Link href="/employees" className="btn btn-primary">
+            <Users size={17} aria-hidden="true" />
+            {employees.length > 0 ? 'Go to workers' : 'Add worker'}
+          </Link>
+        </section>
+      )}
 
-      <section className="metric-grid dashboard-metric-grid mb-6">
-        <MetricCard
-          title="Present Today"
-          value={presentToday}
-          note={`${halfDayToday} half-day, ${absentToday} absent`}
-          icon={UserCheck}
-          tone="success"
-        />
+      <section className={`metric-grid dashboard-metric-grid mb-6 ${hasActiveWorkers ? '' : 'dashboard-metric-grid-3'}`}>
+        {hasActiveWorkers && (
+          <MetricCard
+            title="Full Days Today"
+            value={presentToday}
+            note={`${halfDayToday} partial (under 10.5 h), ${absentToday} absent`}
+            icon={UserCheck}
+            tone="success"
+          />
+        )}
         <MetricCard
           title="Active Sites"
           value={activeSites}
@@ -201,7 +278,7 @@ export default function DashboardPage() {
           value={formatCurrency(youOwe)}
           note={`${workersOwed.length} worker${workersOwed.length === 1 ? '' : 's'} with a balance`}
           icon={Banknote}
-          tone={youOwe > 0 ? 'danger' : 'success'}
+          tone={!dataConfirmed ? 'default' : youOwe > 0 ? 'danger' : 'success'}
         />
         <MetricCard
           title="Paid Ahead"
@@ -280,7 +357,23 @@ export default function DashboardPage() {
           </div>
 
           <div className="dashboard-attention-list">
-            {needsAttention.length === 0 && (
+            {needsAttention.length === 0 && !dataConfirmed && (
+              <div className="dashboard-attention-row warning">
+                <div>
+                  <span>Can&apos;t confirm</span>
+                  <strong>Figures haven&apos;t fully loaded, so follow-ups can&apos;t be checked yet</strong>
+                </div>
+              </div>
+            )}
+            {needsAttention.length === 0 && dataConfirmed && !hasActiveWorkers && (
+              <div className="dashboard-attention-row info">
+                <div>
+                  <span>Nothing to follow up yet</span>
+                  <strong>Add an active worker to start tracking attendance and pay</strong>
+                </div>
+              </div>
+            )}
+            {needsAttention.length === 0 && dataConfirmed && hasActiveWorkers && (
               <div className="dashboard-attention-row success">
                 <div>
                   <span>All clear</span>

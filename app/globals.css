@@ -5404,6 +5404,26 @@ canvas {
   padding: 12px;
 }
 
+.dashboard-freshness {
+  margin-top: 6px;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-load-alert {
+  margin-bottom: var(--space-6, 24px);
+}
+
+.dashboard-empty-workers .btn {
+  justify-self: end;
+}
+
+.dashboard-metric-grid.dashboard-metric-grid-3 {
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+}
+
 @media (max-width: 900px) {
   .dashboard-header {
     align-items: stretch;
@@ -5416,6 +5436,10 @@ canvas {
 
   .dashboard-priority-panel {
     grid-template-columns: 1fr;
+  }
+
+  .dashboard-empty-workers .btn {
+    justify-self: stretch;
   }
 
   .dashboard-metric-grid {
