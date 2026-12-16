@@ -7,6 +7,9 @@ import { supabase } from './supabase';
 import type { Session } from '@supabase/supabase-js';
 import { dequeue, enqueue, isNetworkFailure, loadQueue } from './offlineQueue';
 import { removeAttachment } from './storage';
+import { toast } from './feedback';
+import { planLimitFromError, reportWriteError, showLimitReached } from './limits';
+import { DEFAULT_ENTITLEMENTS, type Entitlements } from './plans';
 
 type StoredRole = {
     role: string;
@@ -26,27 +29,30 @@ interface AppContextType {
     isLoading: boolean;
     isOffline: boolean;
     pendingSyncCount: number;
-    addEmployee: (employee: Omit<Employee, 'id'>) => Promise<void>;
+    /** The company's plan as the database enforces it. */
+    entitlements: Entitlements;
+    refreshEntitlements: () => Promise<Entitlements>;
+    addEmployee: (employee: Omit<Employee, 'id'>) => Promise<boolean>;
     updateEmployee: (id: string, data: Partial<Employee>) => Promise<boolean>;
-    deleteEmployee: (id: string) => Promise<void>;
+    deleteEmployee: (id: string) => Promise<boolean>;
     markAttendance: (record: Omit<Attendance, 'id'>) => Promise<void>;
     addAttendanceSegment: (record: Omit<Attendance, 'id'>) => Promise<void>;
     updateAttendanceSegment: (id: string, data: Partial<Attendance>) => Promise<void>;
     deleteAttendanceSegment: (id: string) => Promise<void>;
-    addPayment: (payment: Omit<Payment, 'id'>) => Promise<void>;
+    addPayment: (payment: Omit<Payment, 'id'>) => Promise<boolean>;
     updatePayment: (id: string, data: Partial<Payment>) => Promise<boolean>;
-    deletePayment: (id: string) => Promise<void>;
-    addSite: (site: Omit<Site, 'id'>) => Promise<void>;
-    updateSite: (id: string, data: Partial<Site>) => Promise<void>;
-    removeSite: (id: string) => Promise<void>;
-    addExpense: (expense: Omit<Expense, 'id'>) => Promise<void>;
+    deletePayment: (id: string) => Promise<boolean>;
+    addSite: (site: Omit<Site, 'id'>) => Promise<boolean>;
+    updateSite: (id: string, data: Partial<Site>) => Promise<boolean>;
+    removeSite: (id: string) => Promise<boolean>;
+    addExpense: (expense: Omit<Expense, 'id'>) => Promise<boolean>;
     updateExpense: (id: string, data: Partial<Expense>) => Promise<boolean>;
-    deleteExpense: (id: string) => Promise<void>;
-    addMaterial: (material: Omit<Material, 'id'>) => Promise<void>;
+    deleteExpense: (id: string) => Promise<boolean>;
+    addMaterial: (material: Omit<Material, 'id'>) => Promise<boolean>;
     updateMaterial: (id: string, data: Partial<Material>) => Promise<boolean>;
-    deleteMaterial: (id: string) => Promise<void>;
-    addMaterialTransaction: (transaction: Omit<MaterialTransaction, 'id'>) => Promise<void>;
-    deleteMaterialTransaction: (id: string) => Promise<void>;
+    deleteMaterial: (id: string) => Promise<boolean>;
+    addMaterialTransaction: (transaction: Omit<MaterialTransaction, 'id'>) => Promise<boolean>;
+    deleteMaterialTransaction: (id: string) => Promise<boolean>;
     updateProfile: (data: Pick<User, 'name' | 'companyName'>) => Promise<void>;
     deleteAllData: () => Promise<void>;
     logout: () => void;
@@ -245,6 +251,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [isLoading, setIsLoading] = useState(true);
     const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
     const [pendingSyncCount, setPendingSyncCount] = useState(0);
+    const [entitlements, setEntitlements] = useState<Entitlements>(DEFAULT_ENTITLEMENTS);
+
+    async function refreshEntitlements(): Promise<Entitlements> {
+        const { data, error } = await supabase.rpc('my_entitlements');
+        if (error || !data) {
+            if (error) console.warn('Could not load plan:', error.message);
+            return entitlements;
+        }
+        const next = { ...DEFAULT_ENTITLEMENTS, ...(data as Partial<Entitlements>) };
+        setEntitlements(next);
+        return next;
+    }
 
     async function fetchData() {
         // Parallel Fetch for Performance
@@ -311,7 +329,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 // Parallel: Fetch Profile and Business Data
                 const [profileRes] = await Promise.all([
                     supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle(),
-                    fetchData()
+                    fetchData(),
+                    refreshEntitlements()
                 ]);
 
                 // Update with real profile data if different
@@ -332,6 +351,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setMaterials([]);
                 setMaterialTransactions([]);
                 setSites([]);
+                setEntitlements(DEFAULT_ENTITLEMENTS);
             }
             setIsLoading(false);
         };
@@ -370,11 +390,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
     }, []);
 
-    const addEmployee = async (data: Omit<Employee, 'id'>) => {
+    const addEmployee = async (data: Omit<Employee, 'id'>): Promise<boolean> => {
         if (!user) {
             console.error('Add Employee failed: No user logged in');
-            alert('Error: You appear to be logged out. Please refresh the page.');
-            return;
+            toast.error('You appear to be logged out', { description: 'Please refresh the page and sign in again.' });
+            return false;
         }
 
         const previousEmployees = [...employees];
@@ -409,11 +429,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error || !inserted) {
             console.error('Error adding employee:', error);
-            alert('Failed to add employee: ' + error?.message);
+            reportWriteError("Couldn't add employee", error);
             setEmployees(previousEmployees); // Hard Rollback
+            return false;
         } else {
             setEmployees(prev => prev.map(emp => emp.id === tempId ? mapEmployeeRow(inserted) : emp));
         }
+        return true;
     };
 
     const updateEmployee = async (id: string, data: Partial<Employee>): Promise<boolean> => {
@@ -444,15 +466,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Update Employee Error:', error);
-            alert('Failed to update employee: ' + error.message);
+            reportWriteError("Couldn't update employee", error);
             setEmployees(previousEmployees);
             return false;
         }
         return true;
     };
 
-    const deleteEmployee = async (id: string) => {
-        if (!user) return;
+    const deleteEmployee = async (id: string): Promise<boolean> => {
+        if (!user) return false;
 
         const previousEmployees = [...employees];
         const previousAttendance = [...attendance];
@@ -483,11 +505,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Delete Employee Error:', error);
-            alert('Failed to delete employee: ' + error.message);
+            reportWriteError("Couldn't delete employee", error);
             setEmployees(previousEmployees);
             setAttendance(previousAttendance);
             setPayments(previousPayments);
-            return;
+            return false;
         }
 
         if (photoPathToClean) {
@@ -496,6 +518,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         receiptPathsToClean.forEach(path => {
             removeAttachment('payment-receipts', path).catch(err => console.error('Error removing payment receipt:', err));
         });
+        return true;
     };
 
 
@@ -537,7 +560,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const markAttendance = async (record: Omit<Attendance, 'id'>) => {
         if (!user) {
-            alert('Error: You appear to be logged out.');
+            toast.error('You appear to be logged out', { description: 'Please refresh the page and sign in again.' });
             return;
         }
 
@@ -570,10 +593,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (deleteError) {
             if (isNetworkFailure(deleteStatus)) {
                 setPendingSyncCount(enqueue({ type: 'markAttendance', tempId, payload: record }).length);
+                toast.savedOffline();
                 return;
             }
             console.error('Error marking attendance:', deleteError);
-            alert('Failed to mark attendance: ' + deleteError.message);
+            reportWriteError("Couldn't mark attendance", deleteError);
             setAttendance(previousAttendance);
             return;
         }
@@ -583,10 +607,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (insertError) {
             if (isNetworkFailure(insertStatus)) {
                 setPendingSyncCount(enqueue({ type: 'markAttendance', tempId, payload: record }).length);
+                toast.savedOffline();
                 return;
             }
             console.error('Error marking attendance:', insertError);
-            alert('Failed to mark attendance: ' + insertError.message);
+            reportWriteError("Couldn't mark attendance", insertError);
             setAttendance(previousAttendance);
             return;
         }
@@ -627,6 +652,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (deleteError && isNetworkFailure(deleteStatus)) {
             setPendingSyncCount(enqueue({ type: 'addAttendanceSegment', tempId, payload: record }).length);
+            toast.savedOffline();
             return;
         }
 
@@ -635,10 +661,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (error) {
             if (isNetworkFailure(status)) {
                 setPendingSyncCount(enqueue({ type: 'addAttendanceSegment', tempId, payload: record }).length);
+                toast.savedOffline();
                 return;
             }
             console.error('Error adding attendance segment:', error);
-            alert('Failed to add attendance segment: ' + error.message);
+            reportWriteError("Couldn't add attendance segment", error);
             setAttendance(previousAttendance);
         } else if (inserted) {
             setAttendance(prev => prev.map(a => a.id === tempId ? mapAttendanceRow(inserted) : a));
@@ -656,10 +683,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (error) {
             if (isNetworkFailure(status)) {
                 setPendingSyncCount(enqueue({ type: 'updateAttendanceSegment', targetId: id, payload: data }).length);
+                toast.savedOffline();
                 return;
             }
             console.error('Error updating attendance segment:', error);
-            alert('Failed to update attendance segment: ' + error.message);
+            reportWriteError("Couldn't update attendance segment", error);
             setAttendance(previousAttendance);
         }
     };
@@ -675,16 +703,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (error) {
             if (isNetworkFailure(status)) {
                 setPendingSyncCount(enqueue({ type: 'deleteAttendanceSegment', targetId: id }).length);
+                toast.savedOffline();
                 return;
             }
             console.error('Error deleting attendance segment:', error);
-            alert('Failed to delete attendance segment: ' + error.message);
+            reportWriteError("Couldn't delete attendance segment", error);
             setAttendance(previousAttendance);
         }
     };
 
-    const addPayment = async (data: Omit<Payment, 'id'>) => {
-        if (!user) return;
+    const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> => {
+        if (!user) return false;
 
         const previousPayments = [...payments];
         const tempId = 'temp-' + Date.now();
@@ -705,14 +734,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (error || !inserted) {
             if (isNetworkFailure(status)) {
                 setPendingSyncCount(enqueue({ type: 'addPayment', tempId, payload: data }).length);
-                return;
+                toast.savedOffline();
+                return false;
             }
             console.error('Error adding payment:', error);
-            alert('Failed to add payment: ' + error?.message);
+            reportWriteError("Couldn't add payment", error);
             setPayments(previousPayments);
+            return false;
         } else {
             setPayments(prev => prev.map(p => p.id === tempId ? mapPaymentRow(inserted) : p));
         }
+        return true;
     };
 
     const updatePayment = async (id: string, data: Partial<Payment>): Promise<boolean> => {
@@ -736,15 +768,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Update Payment Error:', error);
-            alert('Failed to update payment: ' + error.message);
+            reportWriteError("Couldn't update payment", error);
             setPayments(previousPayments);
             return false;
         }
         return true;
     };
 
-    const deletePayment = async (id: string) => {
-        if (!user) return;
+    const deletePayment = async (id: string): Promise<boolean> => {
+        if (!user) return false;
 
         const previousPayments = [...payments];
         const receiptPathToClean = payments.find(p => p.id === id)?.receiptPath;
@@ -756,17 +788,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (error) {
             if (isNetworkFailure(status)) {
                 setPendingSyncCount(enqueue({ type: 'deletePayment', targetId: id }).length);
-                return;
+                toast.savedOffline();
+                return false;
             }
             console.error('Delete Payment Error:', error);
-            alert('Failed to delete payment: ' + error.message);
+            reportWriteError("Couldn't delete payment", error);
             setPayments(previousPayments);
-            return;
+            return false;
         }
 
         if (receiptPathToClean) {
             removeAttachment('payment-receipts', receiptPathToClean).catch(err => console.error('Error removing payment receipt:', err));
         }
+        return true;
     };
 
     const syncQueue = async () => {
@@ -774,6 +808,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
         let queue = loadQueue();
+        let rejectedByPlan = false;
+        // Queued changes refused by the plan (not by the network) are dropped; tell the user why.
+        const noteRejected = (error: { message?: string; hint?: string | null } | null) => {
+            const limit = planLimitFromError(error);
+            if (limit) showLimitReached(limit);
+            return !!limit;
+        };
 
         for (const op of [...queue]) {
             if (op.type === 'markAttendance') {
@@ -791,6 +832,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
                 if (error) {
                     if (isNetworkFailure(status)) break;
+                    if (noteRejected(error)) rejectedByPlan = true;
                     queue = dequeue(op.id);
                     setPendingSyncCount(queue.length);
                     continue;
@@ -813,6 +855,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
                 if (error) {
                     if (isNetworkFailure(status)) break;
+                    if (noteRejected(error)) rejectedByPlan = true;
                     queue = dequeue(op.id);
                     setPendingSyncCount(queue.length);
                     continue;
@@ -827,6 +870,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 const { error, status } = await supabase.from('attendance').update(buildAttendanceUpdates(op.payload)).eq('id', op.targetId);
 
                 if (error && isNetworkFailure(status)) break;
+                if (noteRejected(error)) rejectedByPlan = true;
 
                 queue = dequeue(op.id);
                 setPendingSyncCount(queue.length);
@@ -834,6 +878,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 const { error, status } = await supabase.from('attendance').delete().eq('id', op.targetId);
 
                 if (error && isNetworkFailure(status)) break;
+                if (noteRejected(error)) rejectedByPlan = true;
 
                 queue = dequeue(op.id);
                 setPendingSyncCount(queue.length);
@@ -842,6 +887,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
                 if (error || !inserted) {
                     if (isNetworkFailure(status)) break;
+                    if (noteRejected(error)) rejectedByPlan = true;
                     queue = dequeue(op.id);
                     setPendingSyncCount(queue.length);
                     continue;
@@ -854,11 +900,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 const { error, status } = await supabase.from('payments').delete().eq('id', op.targetId);
 
                 if (error && isNetworkFailure(status)) break;
+                if (noteRejected(error)) rejectedByPlan = true;
 
                 queue = dequeue(op.id);
                 setPendingSyncCount(queue.length);
             }
         }
+
+        // Drop optimistic rows the server refused.
+        if (rejectedByPlan) await fetchData();
     };
 
     // Offline queue: track connectivity and flush pending attendance/payment ops once back online.
@@ -885,8 +935,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user]);
 
-    const addSite = async (data: Omit<Site, 'id'>) => {
-        if (!user) return;
+    const addSite = async (data: Omit<Site, 'id'>): Promise<boolean> => {
+        if (!user) return false;
 
         const previousSites = [...sites];
         const tempId = 'temp-' + Date.now();
@@ -910,15 +960,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error || !inserted) {
             console.error('Error adding site:', error);
-            alert('Failed to add site: ' + error?.message);
+            reportWriteError("Couldn't add site", error);
             setSites(previousSites);
+            return false;
         } else {
             setSites(prev => prev.map(s => s.id === tempId ? mapSiteRow(inserted) : s));
         }
+        return true;
     };
 
-    const updateSite = async (id: string, data: Partial<Site>) => {
-        if (!user) return;
+    const updateSite = async (id: string, data: Partial<Site>): Promise<boolean> => {
+        if (!user) return false;
 
         const previousSites = [...sites];
 
@@ -939,13 +991,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Update Site Error:', error);
-            alert('Failed to update site: ' + error.message);
+            reportWriteError("Couldn't update site", error);
             setSites(previousSites);
+            return false;
         }
+        return true;
     };
 
-    const removeSite = async (id: string) => {
-        if (!user) return;
+    const removeSite = async (id: string): Promise<boolean> => {
+        if (!user) return false;
 
         const previousSites = [...sites];
         setSites(prev => prev.filter(site => site.id !== id));
@@ -954,13 +1008,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Remove Site Error:', error);
-            alert('Failed to remove site: ' + error.message);
+            reportWriteError("Couldn't remove site", error);
             setSites(previousSites);
+            return false;
         }
+        return true;
     };
 
-    const addExpense = async (data: Omit<Expense, 'id'>) => {
-        if (!user) return;
+    const addExpense = async (data: Omit<Expense, 'id'>): Promise<boolean> => {
+        if (!user) return false;
 
         const previousExpenses = [...expenses];
         const tempId = 'temp-' + Date.now();
@@ -992,11 +1048,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error || !inserted) {
             console.error('Error adding expense:', error);
-            alert('Failed to add expense: ' + error?.message);
+            reportWriteError("Couldn't add expense", error);
             setExpenses(previousExpenses);
+            return false;
         } else {
             setExpenses(prev => prev.map(e => e.id === tempId ? mapExpenseRow(inserted) : e));
         }
+        return true;
     };
 
     const updateExpense = async (id: string, data: Partial<Expense>): Promise<boolean> => {
@@ -1023,15 +1081,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Update Expense Error:', error);
-            alert('Failed to update expense: ' + error.message);
+            reportWriteError("Couldn't update expense", error);
             setExpenses(previousExpenses);
             return false;
         }
         return true;
     };
 
-    const deleteExpense = async (id: string) => {
-        if (!user) return;
+    const deleteExpense = async (id: string): Promise<boolean> => {
+        if (!user) return false;
 
         const previousExpenses = [...expenses];
         const receiptPathToClean = expenses.find(e => e.id === id)?.receiptPath;
@@ -1041,18 +1099,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Delete Expense Error:', error);
-            alert('Failed to delete expense: ' + error.message);
+            reportWriteError("Couldn't delete expense", error);
             setExpenses(previousExpenses);
-            return;
+            return false;
         }
 
         if (receiptPathToClean) {
             removeAttachment('expense-receipts', receiptPathToClean).catch(err => console.error('Error removing expense receipt:', err));
         }
+        return true;
     };
 
-    const addMaterial = async (data: Omit<Material, 'id'>) => {
-        if (!user) return;
+    const addMaterial = async (data: Omit<Material, 'id'>): Promise<boolean> => {
+        if (!user) return false;
 
         const previousMaterials = [...materials];
         const tempId = 'temp-' + Date.now();
@@ -1077,11 +1136,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error || !inserted) {
             console.error('Error adding material:', error);
-            alert('Failed to add material: ' + error?.message);
+            reportWriteError("Couldn't add material", error);
             setMaterials(previousMaterials);
+            return false;
         } else {
             setMaterials(prev => prev.map(m => m.id === tempId ? mapMaterialRow(inserted) : m));
         }
+        return true;
     };
 
     const updateMaterial = async (id: string, data: Partial<Material>): Promise<boolean> => {
@@ -1102,15 +1163,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Update Material Error:', error);
-            alert('Failed to update material: ' + error.message);
+            reportWriteError("Couldn't update material", error);
             setMaterials(previousMaterials);
             return false;
         }
         return true;
     };
 
-    const deleteMaterial = async (id: string) => {
-        if (!user) return;
+    const deleteMaterial = async (id: string): Promise<boolean> => {
+        if (!user) return false;
 
         const previousMaterials = [...materials];
         const previousTransactions = [...materialTransactions];
@@ -1122,14 +1183,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Delete Material Error:', error);
-            alert('Failed to delete material: ' + error.message);
+            reportWriteError("Couldn't delete material", error);
             setMaterials(previousMaterials);
             setMaterialTransactions(previousTransactions);
+            return false;
         }
+        return true;
     };
 
-    const addMaterialTransaction = async (data: Omit<MaterialTransaction, 'id'>) => {
-        if (!user) return;
+    const addMaterialTransaction = async (data: Omit<MaterialTransaction, 'id'>): Promise<boolean> => {
+        if (!user) return false;
 
         const previousTransactions = [...materialTransactions];
         const tempId = 'temp-' + Date.now();
@@ -1154,15 +1217,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error || !inserted) {
             console.error('Error adding material transaction:', error);
-            alert('Failed to add material transaction: ' + error?.message);
+            reportWriteError("Couldn't add material transaction", error);
             setMaterialTransactions(previousTransactions);
+            return false;
         } else {
             setMaterialTransactions(prev => prev.map(t => t.id === tempId ? mapMaterialTransactionRow(inserted) : t));
         }
+        return true;
     };
 
-    const deleteMaterialTransaction = async (id: string) => {
-        if (!user) return;
+    const deleteMaterialTransaction = async (id: string): Promise<boolean> => {
+        if (!user) return false;
 
         const previousTransactions = [...materialTransactions];
         setMaterialTransactions(prev => prev.filter(t => t.id !== id));
@@ -1171,9 +1236,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (error) {
             console.error('Delete Material Transaction Error:', error);
-            alert('Failed to delete material transaction: ' + error.message);
+            reportWriteError("Couldn't delete material transaction", error);
             setMaterialTransactions(previousTransactions);
+            return false;
         }
+        return true;
     };
 
     const updateProfile = async (data: Pick<User, 'name' | 'companyName'>) => {
@@ -1265,6 +1332,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setMaterials([]);
         setMaterialTransactions([]);
         setSites([]);
+        setEntitlements(DEFAULT_ENTITLEMENTS);
 
         // 2. Clear Supabase session (fire and forget)
         supabase.auth.signOut().catch(err => console.error('SignOut Error:', err));
@@ -1277,6 +1345,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return (
         <AppContext.Provider value={{
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
+            entitlements, refreshEntitlements,
             addEmployee, updateEmployee, deleteEmployee, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,
             addMaterial, updateMaterial, deleteMaterial, addMaterialTransaction, deleteMaterialTransaction,

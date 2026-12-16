@@ -2,6 +2,9 @@
 
 import { useState } from 'react';
 import { useApp } from '@/lib/store';
+import { PlanNotice } from '@/components/PlanNotice';
+import { Modal } from '@/components/Modal';
+import { confirmDialog, toast } from '@/lib/feedback';
 import { AlertTriangle, Boxes, Edit, History, Package, Plus, Search, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { Material, MaterialTransactionType } from '@/lib/types';
 import { getSriLankaDate } from '@/lib/dateUtils';
@@ -109,19 +112,27 @@ export default function MaterialsPage() {
             notes: materialFormData.notes || undefined,
         };
 
-        if (editingMaterialId) {
-            await updateMaterial(editingMaterialId, data);
-        } else {
-            await addMaterial(data);
-        }
-
+        const editingId = editingMaterialId;
         setIsMaterialModalOpen(false);
         resetMaterialForm();
+
+        if (editingId) {
+            if (await updateMaterial(editingId, data)) toast.success('Material updated', { description: data.name });
+        } else {
+            if (await addMaterial(data)) toast.success('Material added', { description: data.name });
+        }
     };
 
-    const handleDeleteMaterial = (material: Material) => {
-        if (!confirm(`Delete "${material.name}" and its entire transaction history?\n\nThis cannot be undone.`)) return;
-        deleteMaterial(material.id);
+    const handleDeleteMaterial = async (material: Material) => {
+        const confirmed = await confirmDialog({
+            title: `Delete ${material.name}?`,
+            message: 'Its entire stock transaction history will be deleted too.\nThis cannot be undone.',
+            confirmLabel: 'Delete Material',
+            tone: 'danger',
+        });
+        if (!confirmed) return;
+
+        if (await deleteMaterial(material.id)) toast.success(`${material.name} deleted`);
     };
 
     const detailMaterial = materials.find(m => m.id === detailMaterialId) || null;
@@ -152,20 +163,33 @@ export default function MaterialsPage() {
                 ? Math.abs(rawQuantity)
                 : rawQuantity;
 
-        await addMaterialTransaction({
+        const transaction = {
             materialId: detailMaterialId,
             type: transactionFormData.type,
             quantity: signedQuantity,
             date: transactionFormData.date,
             notes: transactionFormData.notes || undefined,
-        });
-
+        };
         setTransactionFormData(emptyTransactionForm());
+
+        if (await addMaterialTransaction(transaction)) {
+            const material = materials.find(m => m.id === transaction.materialId);
+            const amount = `${Math.abs(signedQuantity)} ${material?.unit ?? ''}`.trim();
+            const verb = transaction.type === 'used' ? 'used' : transaction.type === 'received' ? 'received' : 'adjusted';
+            toast.success(`Stock ${verb}`, { description: material ? `${amount} · ${material.name}` : amount });
+        }
     };
 
-    const handleDeleteTransaction = (id: string) => {
-        if (!confirm('Delete this transaction? This will change the quantity on hand.\n\nThis cannot be undone.')) return;
-        deleteMaterialTransaction(id);
+    const handleDeleteTransaction = async (id: string) => {
+        const confirmed = await confirmDialog({
+            title: 'Delete this transaction?',
+            message: 'The quantity on hand will be recalculated without it.\nThis cannot be undone.',
+            confirmLabel: 'Delete Transaction',
+            tone: 'danger',
+        });
+        if (!confirmed) return;
+
+        if (await deleteMaterialTransaction(id)) toast.success('Transaction deleted');
     };
 
     const filteredMaterials = materials
@@ -183,6 +207,7 @@ export default function MaterialsPage() {
 
     return (
         <div className="shell expenses-page">
+            <PlanNotice feature="expenses" />
             <div className="page-header expenses-header">
                 <div>
                     <div className="page-kicker">Inventory</div>
@@ -333,214 +358,210 @@ export default function MaterialsPage() {
             </div>
 
             {isMaterialModalOpen && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                    <div className="modal-card">
-                        <div className="modal-header">
-                            <div>
-                                <h2 className="modal-title">{editingMaterialId ? 'Edit Material' : 'Add Material'}</h2>
-                                <p className="modal-subtitle">Define a material to track stock for at a site.</p>
-                            </div>
-                            <button onClick={handleCloseMaterialModal} className="icon-button" type="button" aria-label="Close">
-                                <X size={24} />
-                            </button>
+                <Modal onClose={handleCloseMaterialModal}>
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title">{editingMaterialId ? 'Edit Material' : 'Add Material'}</h2>
+                            <p className="modal-subtitle">Define a material to track stock for at a site.</p>
                         </div>
-
-                        <form onSubmit={handleSubmitMaterial}>
-                            <div className="form-field">
-                                <label className="label">Site</label>
-                                <select
-                                    required
-                                    className="input"
-                                    value={materialFormData.siteId}
-                                    onChange={e => setMaterialFormData({ ...materialFormData, siteId: e.target.value })}
-                                >
-                                    <option value="" disabled>Select a site</option>
-                                    {sites.map(s => (
-                                        <option key={s.id} value={s.id}>{s.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="form-field">
-                                <label className="label">Material Name</label>
-                                <input
-                                    required
-                                    type="text"
-                                    className="input"
-                                    value={materialFormData.name}
-                                    onChange={e => setMaterialFormData({ ...materialFormData, name: e.target.value })}
-                                    placeholder="e.g. Cement"
-                                />
-                            </div>
-
-                            <div className="form-grid">
-                                <div className="form-field">
-                                    <label className="label">Unit</label>
-                                    <input
-                                        required
-                                        type="text"
-                                        className="input"
-                                        value={materialFormData.unit}
-                                        onChange={e => setMaterialFormData({ ...materialFormData, unit: e.target.value })}
-                                        placeholder="e.g. bags, kg, m³"
-                                    />
-                                </div>
-                                <div className="form-field">
-                                    <label className="label">Reorder Point</label>
-                                    <input
-                                        required
-                                        type="number"
-                                        className="input"
-                                        value={materialFormData.reorderPoint}
-                                        onChange={e => setMaterialFormData({ ...materialFormData, reorderPoint: e.target.value })}
-                                        placeholder="0"
-                                        min="0"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="form-field mb-4">
-                                <label className="label">Notes (Optional)</label>
-                                <input
-                                    type="text"
-                                    className="input"
-                                    value={materialFormData.notes}
-                                    onChange={e => setMaterialFormData({ ...materialFormData, notes: e.target.value })}
-                                />
-                            </div>
-
-                            <div className="flex justify-end gap-2 mt-6">
-                                <button type="button" onClick={handleCloseMaterialModal} className="btn btn-outline">
-                                    Cancel
-                                </button>
-                                <button type="submit" className="btn btn-primary">
-                                    {editingMaterialId ? 'Save Changes' : 'Save Material'}
-                                </button>
-                            </div>
-                        </form>
+                        <button onClick={handleCloseMaterialModal} className="icon-button" type="button" aria-label="Close">
+                            <X size={24} />
+                        </button>
                     </div>
-                </div>
-            )}
 
-            {detailMaterial && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                    <div className="modal-card max-w-2xl">
-                        <div className="modal-header">
-                            <div>
-                                <h2 className="modal-title">{detailMaterial.name}</h2>
-                                <p className="modal-subtitle">
-                                    {sites.find(s => s.id === detailMaterial.siteId)?.name || 'Unknown Site'} · On hand: {quantityOnHand(detailMaterial.id)} {detailMaterial.unit}
-                                </p>
-                            </div>
-                            <button onClick={handleCloseDetail} className="icon-button" type="button" aria-label="Close">
-                                <X size={24} />
-                            </button>
+                    <form onSubmit={handleSubmitMaterial}>
+                        <div className="form-field">
+                            <label className="label">Site</label>
+                            <select
+                                required
+                                className="input"
+                                value={materialFormData.siteId}
+                                onChange={e => setMaterialFormData({ ...materialFormData, siteId: e.target.value })}
+                            >
+                                <option value="" disabled>Select a site</option>
+                                {sites.map(s => (
+                                    <option key={s.id} value={s.id}>{s.name}</option>
+                                ))}
+                            </select>
                         </div>
 
-                        <form onSubmit={handleSubmitTransaction} className="form-grid material-transaction-form">
+                        <div className="form-field">
+                            <label className="label">Material Name</label>
+                            <input
+                                required
+                                type="text"
+                                className="input"
+                                value={materialFormData.name}
+                                onChange={e => setMaterialFormData({ ...materialFormData, name: e.target.value })}
+                                placeholder="e.g. Cement"
+                            />
+                        </div>
+
+                        <div className="form-grid">
                             <div className="form-field">
-                                <label className="label">Type</label>
-                                <select
+                                <label className="label">Unit</label>
+                                <input
+                                    required
+                                    type="text"
                                     className="input"
-                                    value={transactionFormData.type}
-                                    onChange={e => setTransactionFormData({ ...transactionFormData, type: e.target.value as MaterialTransactionType })}
-                                >
-                                    <option value="received">Received</option>
-                                    <option value="used">Used</option>
-                                    <option value="adjustment">Adjustment</option>
-                                </select>
+                                    value={materialFormData.unit}
+                                    onChange={e => setMaterialFormData({ ...materialFormData, unit: e.target.value })}
+                                    placeholder="e.g. bags, kg, m³"
+                                />
                             </div>
                             <div className="form-field">
-                                <label className="label">Quantity</label>
+                                <label className="label">Reorder Point</label>
                                 <input
                                     required
                                     type="number"
-                                    step="any"
                                     className="input"
-                                    value={transactionFormData.quantity}
-                                    onChange={e => setTransactionFormData({ ...transactionFormData, quantity: e.target.value })}
-                                    placeholder={transactionFormData.type === 'adjustment' ? 'e.g. -5 or 5' : '0'}
+                                    value={materialFormData.reorderPoint}
+                                    onChange={e => setMaterialFormData({ ...materialFormData, reorderPoint: e.target.value })}
+                                    placeholder="0"
+                                    min="0"
                                 />
                             </div>
-                            <div className="form-field">
-                                <label className="label">Date</label>
-                                <input
-                                    required
-                                    type="date"
-                                    className="input"
-                                    value={transactionFormData.date}
-                                    onChange={e => setTransactionFormData({ ...transactionFormData, date: e.target.value })}
-                                />
-                            </div>
-                            <div className="form-field">
-                                <label className="label">Notes (Optional)</label>
-                                <input
-                                    type="text"
-                                    className="input"
-                                    value={transactionFormData.notes}
-                                    onChange={e => setTransactionFormData({ ...transactionFormData, notes: e.target.value })}
-                                />
-                            </div>
-                            <div className="form-field material-transaction-submit">
-                                <label className="label">&nbsp;</label>
-                                <button type="submit" className="btn btn-primary w-full">
-                                    {transactionFormData.type === 'used' ? <TrendingDown size={16} /> : <TrendingUp size={16} />}
-                                    Log Transaction
-                                </button>
-                            </div>
-                        </form>
-
-                        <div className="table-container">
-                            {detailTransactions.length === 0 ? (
-                                <div className="empty-state">
-                                    <div>
-                                        <History size={44} className="mx-auto" />
-                                        <h3>No transactions yet</h3>
-                                        <p>Log a received, used, or adjustment entry above.</p>
-                                    </div>
-                                </div>
-                            ) : (
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>Date</th>
-                                            <th>Type</th>
-                                            <th className="text-right">Quantity</th>
-                                            <th>Notes</th>
-                                            <th className="text-right">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {detailTransactions.map(txn => (
-                                            <tr key={txn.id}>
-                                                <td className="font-mono text-sm">{txn.date.split('T')[0]}</td>
-                                                <td>
-                                                    <span className={`status-badge ${transactionBadgeClass(txn.type)}`}>
-                                                        {TRANSACTION_TYPE_LABELS[txn.type]}
-                                                    </span>
-                                                </td>
-                                                <td className="text-right font-mono">
-                                                    {txn.quantity > 0 ? '+' : ''}{txn.quantity} {detailMaterial.unit}
-                                                </td>
-                                                <td className="text-sm text-[var(--color-text-muted)]">{txn.notes || '-'}</td>
-                                                <td className="text-right">
-                                                    <button
-                                                        onClick={() => handleDeleteTransaction(txn.id)}
-                                                        className="p-1 text-red-600 hover:bg-red-50 rounded"
-                                                        title="Delete"
-                                                        type="button"
-                                                    >
-                                                        <Trash2 size={14} />
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            )}
                         </div>
+
+                        <div className="form-field mb-4">
+                            <label className="label">Notes (Optional)</label>
+                            <input
+                                type="text"
+                                className="input"
+                                value={materialFormData.notes}
+                                onChange={e => setMaterialFormData({ ...materialFormData, notes: e.target.value })}
+                            />
+                        </div>
+
+                        <div className="flex justify-end gap-2 mt-6">
+                            <button type="button" onClick={handleCloseMaterialModal} className="btn btn-outline">
+                                Cancel
+                            </button>
+                            <button type="submit" className="btn btn-primary">
+                                {editingMaterialId ? 'Save Changes' : 'Save Material'}
+                            </button>
+                        </div>
+                    </form>
+                </Modal>
+            )}
+
+            {detailMaterial && (
+                <Modal onClose={handleCloseDetail} className="max-w-2xl">
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title">{detailMaterial.name}</h2>
+                            <p className="modal-subtitle">
+                                {sites.find(s => s.id === detailMaterial.siteId)?.name || 'Unknown Site'} · On hand: {quantityOnHand(detailMaterial.id)} {detailMaterial.unit}
+                            </p>
+                        </div>
+                        <button onClick={handleCloseDetail} className="icon-button" type="button" aria-label="Close">
+                            <X size={24} />
+                        </button>
                     </div>
-                </div>
+
+                    <form onSubmit={handleSubmitTransaction} className="form-grid material-transaction-form">
+                        <div className="form-field">
+                            <label className="label">Type</label>
+                            <select
+                                className="input"
+                                value={transactionFormData.type}
+                                onChange={e => setTransactionFormData({ ...transactionFormData, type: e.target.value as MaterialTransactionType })}
+                            >
+                                <option value="received">Received</option>
+                                <option value="used">Used</option>
+                                <option value="adjustment">Adjustment</option>
+                            </select>
+                        </div>
+                        <div className="form-field">
+                            <label className="label">Quantity</label>
+                            <input
+                                required
+                                type="number"
+                                step="any"
+                                className="input"
+                                value={transactionFormData.quantity}
+                                onChange={e => setTransactionFormData({ ...transactionFormData, quantity: e.target.value })}
+                                placeholder={transactionFormData.type === 'adjustment' ? 'e.g. -5 or 5' : '0'}
+                            />
+                        </div>
+                        <div className="form-field">
+                            <label className="label">Date</label>
+                            <input
+                                required
+                                type="date"
+                                className="input"
+                                value={transactionFormData.date}
+                                onChange={e => setTransactionFormData({ ...transactionFormData, date: e.target.value })}
+                            />
+                        </div>
+                        <div className="form-field">
+                            <label className="label">Notes (Optional)</label>
+                            <input
+                                type="text"
+                                className="input"
+                                value={transactionFormData.notes}
+                                onChange={e => setTransactionFormData({ ...transactionFormData, notes: e.target.value })}
+                            />
+                        </div>
+                        <div className="form-field material-transaction-submit">
+                            <label className="label">&nbsp;</label>
+                            <button type="submit" className="btn btn-primary w-full">
+                                {transactionFormData.type === 'used' ? <TrendingDown size={16} /> : <TrendingUp size={16} />}
+                                Log Transaction
+                            </button>
+                        </div>
+                    </form>
+
+                    <div className="table-container">
+                        {detailTransactions.length === 0 ? (
+                            <div className="empty-state">
+                                <div>
+                                    <History size={44} className="mx-auto" />
+                                    <h3>No transactions yet</h3>
+                                    <p>Log a received, used, or adjustment entry above.</p>
+                                </div>
+                            </div>
+                        ) : (
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Type</th>
+                                        <th className="text-right">Quantity</th>
+                                        <th>Notes</th>
+                                        <th className="text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {detailTransactions.map(txn => (
+                                        <tr key={txn.id}>
+                                            <td className="font-mono text-sm">{txn.date.split('T')[0]}</td>
+                                            <td>
+                                                <span className={`status-badge ${transactionBadgeClass(txn.type)}`}>
+                                                    {TRANSACTION_TYPE_LABELS[txn.type]}
+                                                </span>
+                                            </td>
+                                            <td className="text-right font-mono">
+                                                {txn.quantity > 0 ? '+' : ''}{txn.quantity} {detailMaterial.unit}
+                                            </td>
+                                            <td className="text-sm text-[var(--color-text-muted)]">{txn.notes || '-'}</td>
+                                            <td className="text-right">
+                                                <button
+                                                    onClick={() => handleDeleteTransaction(txn.id)}
+                                                    className="p-1 text-red-600 hover:bg-red-50 rounded"
+                                                    title="Delete"
+                                                    type="button"
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+                </Modal>
             )}
         </div>
     );

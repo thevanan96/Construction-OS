@@ -1,38 +1,58 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { PublicHeader } from '@/components/PublicHeader';
+import { SiteFooter } from '@/components/SiteFooter';
+import { PlanFeatureList } from '@/components/PlanFeatureList';
+import { PLAN_ORDER, PLANS } from '@/lib/plans';
 import { LandingFaq } from '@/components/LandingFaq';
+import { TypedHeadline } from '@/components/TypedHeadline';
 import {
   BadgeCheck,
   CalendarCheck,
   Check,
   ClipboardList,
   ExternalLink,
-  FileSpreadsheet,
   HardHat,
   Linkedin,
   Mail,
+  MessageCircle,
   Phone,
   Users,
   Wallet,
-  Zap,
+  WifiOff,
+  X,
 } from 'lucide-react';
+
+const WHATSAPP_URL = 'https://wa.me/94756999010';
+
+const trustItems = [
+  'Free plan, no time limit',
+  'Works offline on site',
+  'Workers don’t need smartphones',
+  'Daily wages in Rs.',
+  'Overtime & half-days calculated',
+  'Advances tracked per worker',
+  'PDF payslips',
+  'CSV exports for Excel',
+  'Unlimited sites & workers',
+  'Add to your phone’s home screen',
+];
 
 const productCards = [
   {
     icon: Users,
     title: 'Crew directory',
-    text: 'Keep worker profiles, roles, rates, contacts, and active status ready for every site day.',
+    text: 'Each worker’s roles and daily rates — a mason who also works as a helper gets the right rate for each day.',
   },
   {
     icon: CalendarCheck,
     title: 'Fast attendance',
-    text: 'Mark present, absent, half-day, hours, and site assignment without chasing spreadsheets.',
+    text: 'Mark the whole gang present, absent or half-day in seconds, with hours and site for each day.',
   },
   {
     icon: Wallet,
     title: 'Payment clarity',
-    text: 'See earned amounts, paid totals, and open balances before payroll decisions pile up.',
+    text: 'Earned, paid and balance for every worker — overtime and advances included, no calculator needed.',
   },
 ];
 
@@ -45,52 +65,86 @@ const workflowSteps = [
 
 const benefits = [
   {
-    icon: FileSpreadsheet,
-    title: 'No more spreadsheets',
-    text: 'Crew records, attendance, and payments live in one workspace instead of scattered files.',
-  },
-  {
     icon: Wallet,
-    title: 'Payment clarity',
-    text: 'Earned, paid, and balance-due amounts stay visible before payroll decisions pile up.',
+    title: 'Always know who you owe',
+    text: 'Every worker’s balance updates as you mark attendance and record salary or advance payments.',
   },
   {
     icon: HardHat,
-    title: 'Built for site operations',
-    text: 'Quick Mark attendance and site assignment are designed for a supervisor on a job site, not a desk.',
+    title: 'Made for daily wages',
+    text: 'Daily rates, half-days, overtime from hours, rate increases and split days across sites.',
   },
   {
-    icon: Zap,
-    title: 'Fast to roll out',
-    text: 'Sign up, add your crew and sites, and start marking attendance the same day.',
+    icon: WifiOff,
+    title: 'Works with weak signal',
+    text: 'Attendance and payments are saved on the phone and sync when the connection comes back.',
+  },
+  {
+    icon: Users,
+    title: 'One phone for the site',
+    text: 'The owner or supervisor marks everyone. Workers don’t need an app, a login or a smartphone.',
   },
 ];
 
-const pricingFeatures = [
-  'Crew directory with roles, rates, and rate history',
-  'Site-by-site attendance and daily hours',
-  'Salary, advance, and bonus payment tracking',
-  'Materials, equipment, and subcontractor expense logs',
-  'Labor cost and expense reports by site and date range',
-  'Payslip generation and CSV exports',
+const paperVsApp = [
+  {
+    paper: 'Attendance book can get wet, torn or lost',
+    app: 'Attendance saved safely and backed up online',
+  },
+  {
+    paper: 'Adding up days, half-days and OT by hand every week',
+    app: 'Earnings calculated automatically from attendance',
+  },
+  {
+    paper: 'Advances written on loose paper or remembered',
+    app: 'Every salary and advance payment recorded against the worker',
+  },
+  {
+    paper: 'Arguments about how many days were worked',
+    app: 'Clear payslip with days, hours and payments to show the worker',
+  },
 ];
 
 const faqItems = [
   {
     question: 'Who is FieldMetrik for?',
-    answer: 'Construction business owners, supervisors, and site managers who need a simpler way to track crew records, daily attendance, and payments than spreadsheets or paper logs.',
+    answer: 'Building contractors, baas and site supervisors in Sri Lanka who pay workers a daily wage and want to stop adding up attendance books and advances by hand.',
+  },
+  {
+    question: 'How much does it cost?',
+    answer: 'The Free plan is free forever for one site and up to 10 workers (attendance). Pro is 50 USD a month for up to 5 sites and 100 workers with wages, payments, expenses and reports. Business is 120 USD a month with unlimited sites and workers. Yearly billing gets two months free. Your records stay yours on every plan.',
+  },
+  {
+    question: 'Do my workers need smartphones?',
+    answer: 'No. The owner or supervisor marks attendance for the whole gang from one phone. Workers don’t need an app or a login.',
+  },
+  {
+    question: 'Does it work when the site has no signal?',
+    answer: 'Yes. Attendance and payments you record without a connection are saved on the phone and sync automatically when the signal comes back.',
   },
   {
     question: 'Do I need to install anything?',
-    answer: 'No. FieldMetrik runs in your browser on desktop or mobile — create a workspace and you’re ready to go.',
+    answer: 'No. FieldMetrik runs in the browser on any phone or computer. On your phone you can also add it to your home screen so it opens like an app.',
+  },
+  {
+    question: 'How are overtime and half-days calculated?',
+    answer: 'You enter each worker’s daily rate. Half-days pay half the daily rate, and when you record start and end times, overtime hours are added to that day’s earnings automatically.',
+  },
+  {
+    question: 'Can I get my data out?',
+    answer: 'Yes. You can download payslips as PDF and export reports to CSV (opens in Excel) at any time.',
   },
   {
     question: 'Is our data kept private?',
-    answer: 'Yes. Each company workspace is isolated at the database level, so only your account can read or write your crew, attendance, and payment data.',
+    answer: 'Yes. Each company workspace is isolated at the database level, so only your account can read or write your crew, attendance and payment data.',
+  },
+  {
+    question: 'Which languages are supported?',
+    answer: 'FieldMetrik is currently in English. If you need Sinhala or Tamil, message us on WhatsApp — it helps us decide what to build next.',
   },
   {
     question: 'How do we get started?',
-    answer: 'Create a workspace, add your employees and sites, and start marking attendance from day one. Reach out to JTK LABS if you want help with setup or onboarding.',
+    answer: 'Create a free workspace, add your workers with their daily rates, and start marking attendance the same day. Message us on WhatsApp if you want help setting up.',
   },
 ];
 
@@ -103,16 +157,20 @@ export default function LandingPage() {
         <section className="marketing-copy">
           <div className="hero-badge">
             <ClipboardList size={16} />
-            FieldMetrik for construction teams
+            Built for Sri Lankan contractors
           </div>
-          <h1>Modern workforce control for construction site operations.</h1>
+          <TypedHeadline lead="Mark Every Worker." typed="Pay Every Rupee Right." />
           <p>
-            FieldMetrik gives owners, supervisors, and site managers a cleaner way to manage crew records,
-            daily attendance, site activity, and payment visibility from one professional workspace.
+            FieldMetrik is the daily attendance &amp; salary book for Sri Lankan construction sites.
+            Mark your whole gang in seconds and always know what every worker has earned,
+            what you&apos;ve paid and what you still owe — overtime and advances included.
           </p>
           <div className="hero-actions">
-            <Link href="/signup" className="btn btn-primary btn-large">Create workspace</Link>
-            <a href="#workflow" className="btn btn-outline btn-large">See workflow</a>
+            <Link href="/signup" className="btn btn-primary btn-large">Start free</Link>
+            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
+              <MessageCircle size={18} />
+              Chat on WhatsApp
+            </a>
           </div>
         </section>
 
@@ -148,10 +206,27 @@ export default function LandingPage() {
         </section>
       </main>
 
+      <section className="trust-band" aria-label="What you get with FieldMetrik">
+        <div className="trust-marquee">
+          <ul className="trust-track">
+            {[0, 1].map((copy) =>
+              trustItems.map((item) => (
+                <li key={`${copy}-${item}`} className="trust-chip" aria-hidden={copy === 1 ? true : undefined}>
+                  <span className="trust-chip-icon">
+                    <Check size={13} strokeWidth={3} />
+                  </span>
+                  {item}
+                </li>
+              )),
+            )}
+          </ul>
+        </div>
+      </section>
+
       <section id="product" className="marketing-section">
         <div className="marketing-section-header">
           <span>Product</span>
-          <h2>A focused SaaS workspace for daily construction operations.</h2>
+          <h2>Everything you used to write in the attendance book — and the maths done for you.</h2>
         </div>
         <div className="marketing-card-grid">
           {productCards.map((item) => {
@@ -190,7 +265,7 @@ export default function LandingPage() {
       <section className="marketing-section benefits-strip">
         <div className="marketing-section-header">
           <span>Why FieldMetrik</span>
-          <h2>Practical tools built for how construction teams actually work.</h2>
+          <h2>Built for how Sri Lankan sites actually pay workers.</h2>
         </div>
         <div className="benefits-grid">
           {benefits.map((item) => {
@@ -205,6 +280,37 @@ export default function LandingPage() {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      <section className="marketing-section paper-vs-app">
+        <div className="marketing-section-header">
+          <span>Paper book vs FieldMetrik</span>
+          <h2>Stop adding up the attendance book every Saturday.</h2>
+        </div>
+        <div className="paper-vs-app-grid">
+          <div className="paper-vs-app-column before">
+            <h3>Paper book &amp; calculator</h3>
+            <ul>
+              {paperVsApp.map((row) => (
+                <li key={row.paper}>
+                  <X size={16} />
+                  <span>{row.paper}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="paper-vs-app-column after">
+            <h3>With FieldMetrik</h3>
+            <ul>
+              {paperVsApp.map((row) => (
+                <li key={row.app}>
+                  <Check size={16} />
+                  <span>{row.app}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </section>
 
@@ -234,30 +340,40 @@ export default function LandingPage() {
       <section id="pricing" className="marketing-section pricing-panel">
         <div className="marketing-section-header">
           <span>Pricing</span>
-          <h2>Simple workspace rollout for construction teams.</h2>
-          <p>Start with the core workforce, attendance, reports, and payment visibility tools. For larger teams, JTK LABS can help with setup, onboarding, and workflow adaptation.</p>
-        </div>
-        <div className="pricing-card">
-          <div className="pricing-card-heading">
-            <BadgeCheck size={22} />
-            <span>What&apos;s included</span>
+          <h2>Start free. Upgrade when your sites grow.</h2>
+          <p>Free forever for one site. Pro and Business add wages, expenses, reports and more sites. Prices in USD, yearly billing gets two months free. Running a pilot with us? You get every Pro feature free for 4 weeks.</p>
+          <div className="pricing-secondary-actions">
+            <Link href="/pricing" className="btn btn-dark btn-large">Compare plans</Link>
+            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
+              <MessageCircle size={18} />
+              Help with setup
+            </a>
           </div>
-          <ul className="pricing-feature-list">
-            {pricingFeatures.map((feature) => (
-              <li key={feature}>
-                <Check size={16} />
-                <span>{feature}</span>
-              </li>
-            ))}
-          </ul>
-          <Link href="/contact" className="btn btn-primary btn-large btn-block">Talk to JTK LABS</Link>
+        </div>
+        <div className="plan-grid plan-grid-landing">
+          {PLAN_ORDER.map((id) => (
+            <div key={id} className={`pricing-card plan-card${id === 'pro' ? ' plan-card-suggested' : ''}`}>
+              <div className="pricing-card-heading">
+                <BadgeCheck size={22} />
+                <span>{PLANS[id].name}</span>
+              </div>
+              <div className="pricing-amount">
+                <strong>{PLANS[id].priceMonthlyUsd} USD</strong>
+                <span>{id === 'free' ? 'forever' : '/ month'}</span>
+              </div>
+              <PlanFeatureList plan={id} />
+              <Link href={id === 'free' ? '/signup' : '/pricing'} className={`btn ${id === 'pro' ? 'btn-primary' : 'btn-outline'} btn-large btn-block`}>
+                {id === 'free' ? 'Start free' : `See ${PLANS[id].name}`}
+              </Link>
+            </div>
+          ))}
         </div>
       </section>
 
       <section className="marketing-section landing-faq-section">
         <div className="marketing-section-header">
           <span>FAQ</span>
-          <h2>Common questions about FieldMetrik.</h2>
+          <h2>Questions contractors ask before switching from the book.</h2>
         </div>
         <LandingFaq items={faqItems} />
       </section>
@@ -307,7 +423,7 @@ export default function LandingPage() {
                 <strong>info@jtklabs.net</strong>
               </span>
             </a>
-            <a href="https://wa.me/94756999010" target="_blank" rel="noreferrer" className="connect-item">
+            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="connect-item">
               <span className="connect-icon success">
                 <Phone size={22} />
               </span>
@@ -320,12 +436,7 @@ export default function LandingPage() {
         </aside>
       </section>
 
-      <footer className="about-footer">
-        <span>© 2026 FieldMetrik by JTK LABS. All rights reserved.</span>
-        <nav aria-label="Contact">
-          <Link href="/contact">Contact</Link>
-        </nav>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

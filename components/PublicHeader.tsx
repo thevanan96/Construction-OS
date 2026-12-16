@@ -15,7 +15,7 @@ type PublicNavLink = {
 const baseLinks: PublicNavLink[] = [
   { label: 'Product', href: '/#product' },
   { label: 'Workflow', href: '/#workflow' },
-  { label: 'Pricing', href: '/#pricing' },
+  { label: 'Pricing', href: '/pricing' },
   { label: 'About', href: '/#about' },
   { label: 'Contact', href: '/contact' },
 ];

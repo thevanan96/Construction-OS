@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { BarChart3, CalendarCheck, CheckCircle2, ShieldCheck, Users, Wallet } from 'lucide-react';
 import { PublicHeader } from '@/components/PublicHeader';
+import { SiteFooter } from '@/components/SiteFooter';
 
 const featureCards = [
   {
@@ -91,9 +92,7 @@ export default function FeaturesPage() {
         })}
       </section>
 
-      <footer className="auth-copyright">
-        FieldMetrik by JTK Labs Pvt Ltd
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

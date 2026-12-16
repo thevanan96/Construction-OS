@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useApp } from '@/lib/store';
+import { Modal } from '@/components/Modal';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
 import { Building2, CheckCircle2, Mail, Save, Settings, ShieldAlert, Trash2, UserRound } from 'lucide-react';
@@ -350,137 +351,133 @@ export default function SettingsPage() {
             </section>
 
             {isWipeModalOpen && (
-                <div className="modal-backdrop">
-                    <div className="modal-card max-w-md">
-                        <div className="modal-header">
-                            <div>
-                                <h2 className="modal-title text-danger">Delete All Data</h2>
-                                <p className="modal-subtitle">
-                                    This is permanent and cannot be undone.
-                                </p>
-                            </div>
-                            <div className="soft-icon danger">
-                                <Trash2 size={20} />
-                            </div>
+                <Modal onClose={() => { if (!isWiping) handleCloseWipeModal(); }} className="max-w-md">
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title text-danger">Delete All Data</h2>
+                            <p className="modal-subtitle">
+                                This is permanent and cannot be undone.
+                            </p>
                         </div>
-
-                        <div className="list-stack">
-                            <div className="settings-alert danger">
-                                <span>
-                                    This will permanently delete all employees, sites, attendance, payments, expenses, and materials. Your account and login will remain active.
-                                </span>
-                            </div>
-
-                            <div className="form-field">
-                                <label className="label" htmlFor="wipeConfirmation">
-                                    Type DELETE ALL DATA to confirm
-                                </label>
-                                <input
-                                    id="wipeConfirmation"
-                                    type="text"
-                                    className="input"
-                                    value={wipeConfirmation}
-                                    onChange={(event) => setWipeConfirmation(event.target.value)}
-                                    placeholder="DELETE ALL DATA"
-                                    disabled={isWiping}
-                                />
-                            </div>
-
-                            {wipeError && (
-                                <div className="settings-alert danger">
-                                    <span>{wipeError}</span>
-                                </div>
-                            )}
-
-                            <div className="toolbar settings-actions">
-                                <button
-                                    type="button"
-                                    className="btn btn-outline"
-                                    onClick={handleCloseWipeModal}
-                                    disabled={isWiping}
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-danger"
-                                    onClick={handleConfirmWipe}
-                                    disabled={!canWipeAll}
-                                >
-                                    <Trash2 size={18} />
-                                    {isWiping ? 'Deleting' : 'Delete'}
-                                </button>
-                            </div>
+                        <div className="soft-icon danger">
+                            <Trash2 size={20} />
                         </div>
                     </div>
-                </div>
+
+                    <div className="list-stack">
+                        <div className="settings-alert danger">
+                            <span>
+                                This will permanently delete all employees, sites, attendance, payments, expenses, and materials. Your account and login will remain active.
+                            </span>
+                        </div>
+
+                        <div className="form-field">
+                            <label className="label" htmlFor="wipeConfirmation">
+                                Type DELETE ALL DATA to confirm
+                            </label>
+                            <input
+                                id="wipeConfirmation"
+                                type="text"
+                                className="input"
+                                value={wipeConfirmation}
+                                onChange={(event) => setWipeConfirmation(event.target.value)}
+                                placeholder="DELETE ALL DATA"
+                                disabled={isWiping}
+                            />
+                        </div>
+
+                        {wipeError && (
+                            <div className="settings-alert danger">
+                                <span>{wipeError}</span>
+                            </div>
+                        )}
+
+                        <div className="toolbar settings-actions">
+                            <button
+                                type="button"
+                                className="btn btn-outline"
+                                onClick={handleCloseWipeModal}
+                                disabled={isWiping}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-danger"
+                                onClick={handleConfirmWipe}
+                                disabled={!canWipeAll}
+                            >
+                                <Trash2 size={18} />
+                                {isWiping ? 'Deleting' : 'Delete'}
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
             )}
 
             {isDeleteModalOpen && (
-                <div className="modal-backdrop">
-                    <div className="modal-card max-w-md">
-                        <div className="modal-header">
-                            <div>
-                                <h2 className="modal-title text-danger">Delete Account</h2>
-                                <p className="modal-subtitle">
-                                    Account deletion is permanent and cannot be undone.
-                                </p>
-                            </div>
-                            <div className="soft-icon danger">
-                                <Trash2 size={20} />
-                            </div>
+                <Modal onClose={() => { if (!isDeleting) handleCloseDeleteModal(); }} className="max-w-md">
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title text-danger">Delete Account</h2>
+                            <p className="modal-subtitle">
+                                Account deletion is permanent and cannot be undone.
+                            </p>
                         </div>
-
-                        <div className="list-stack">
-                            <div className="settings-alert danger">
-                                <span>
-                                    This will permanently delete your account and associated FieldMetrik data.
-                                </span>
-                            </div>
-
-                            <div className="form-field">
-                                <label className="label" htmlFor="deleteConfirmation">
-                                    Type DELETE to confirm
-                                </label>
-                                <input
-                                    id="deleteConfirmation"
-                                    type="text"
-                                    className="input"
-                                    value={deleteConfirmation}
-                                    onChange={(event) => setDeleteConfirmation(event.target.value)}
-                                    placeholder="DELETE"
-                                    disabled={isDeleting}
-                                />
-                            </div>
-
-                            {deleteError && (
-                                <div className="settings-alert danger">
-                                    <span>{deleteError}</span>
-                                </div>
-                            )}
-
-                            <div className="toolbar settings-actions">
-                                <button
-                                    type="button"
-                                    className="btn btn-outline"
-                                    onClick={handleCloseDeleteModal}
-                                    disabled={isDeleting}
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-danger"
-                                    onClick={handleConfirmDelete}
-                                    disabled={!canDelete}
-                                >
-                                    <Trash2 size={18} />
-                                    {isDeleting ? 'Deleting' : 'Delete'}
-                                </button>
-                            </div>
+                        <div className="soft-icon danger">
+                            <Trash2 size={20} />
                         </div>
                     </div>
-                </div>
+
+                    <div className="list-stack">
+                        <div className="settings-alert danger">
+                            <span>
+                                This will permanently delete your account and associated FieldMetrik data.
+                            </span>
+                        </div>
+
+                        <div className="form-field">
+                            <label className="label" htmlFor="deleteConfirmation">
+                                Type DELETE to confirm
+                            </label>
+                            <input
+                                id="deleteConfirmation"
+                                type="text"
+                                className="input"
+                                value={deleteConfirmation}
+                                onChange={(event) => setDeleteConfirmation(event.target.value)}
+                                placeholder="DELETE"
+                                disabled={isDeleting}
+                            />
+                        </div>
+
+                        {deleteError && (
+                            <div className="settings-alert danger">
+                                <span>{deleteError}</span>
+                            </div>
+                        )}
+
+                        <div className="toolbar settings-actions">
+                            <button
+                                type="button"
+                                className="btn btn-outline"
+                                onClick={handleCloseDeleteModal}
+                                disabled={isDeleting}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-danger"
+                                onClick={handleConfirmDelete}
+                                disabled={!canDelete}
+                            >
+                                <Trash2 size={18} />
+                                {isDeleting ? 'Deleting' : 'Delete'}
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
             )}
         </div>
     );

@@ -8,6 +8,9 @@ import { Site } from '@/lib/types';
 import { getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 import { getSriLankaDate } from '@/lib/dateUtils';
+import { confirmDialog, toast } from '@/lib/feedback';
+import { usePlan } from '@/lib/usePlan';
+import { Modal } from '@/components/Modal';
 
 type SiteStatus = NonNullable<Site['status']>;
 type SiteFilter = SiteStatus | 'all';
@@ -34,6 +37,7 @@ const getSiteStatus = (site: Site): SiteStatus => site.status || 'active';
 
 export default function SitesPage() {
     const { sites, attendance, addSite, updateSite } = useApp();
+    const { guardNewSite } = usePlan();
     const [isAdding, setIsAdding] = useState(false);
     const [editingSite, setEditingSite] = useState<Site | null>(null);
     const [selectedFilter, setSelectedFilter] = useState<SiteFilter>('active');
@@ -53,29 +57,36 @@ export default function SitesPage() {
         ? sites
         : sites.filter(site => getSiteStatus(site) === selectedFilter);
 
-    const handleSubmit = (e: React.FormEvent) => {
+    const closeSiteModal = () => {
+        setIsAdding(false);
+        setEditingSite(null);
+        setFormData({ name: '', location: '', budget: '' });
+    };
+
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
 
         const budget = formData.budget.trim() ? Number(formData.budget) : undefined;
+        const siteName = formData.name.trim();
+        const editing = editingSite;
+        closeSiteModal();
 
-        if (editingSite) {
-            updateSite(editingSite.id, {
+        if (editing) {
+            const saved = await updateSite(editing.id, {
                 name: formData.name,
                 location: formData.location,
                 budget
             });
+            if (saved) toast.success('Site updated', { description: siteName });
         } else {
-            addSite({
+            const saved = await addSite({
                 name: formData.name,
                 location: formData.location,
                 status: 'active',
                 budget
             });
+            if (saved) toast.success('Site added', { description: siteName });
         }
-
-        setIsAdding(false);
-        setEditingSite(null);
-        setFormData({ name: '', location: '', budget: '' });
     };
 
     const handleEdit = (site: Site) => {
@@ -88,16 +99,32 @@ export default function SitesPage() {
         setIsAdding(true);
     };
 
-    const updateSiteStatus = (site: Site, status: SiteStatus) => {
-        const message = status === 'completed'
-            ? 'Mark this site as completed? It will be hidden from new attendance selections but kept for old records.'
+    const updateSiteStatus = async (site: Site, status: SiteStatus) => {
+        const dialog = status === 'completed'
+            ? {
+                title: `Mark ${site.name} as completed?`,
+                message: 'It will be hidden from new attendance selections but kept for old records.',
+                confirmLabel: 'Mark Completed',
+            }
             : status === 'on-hold'
-                ? 'Put this site on hold? It will be hidden from default active site selections.'
-                : 'Move this site back to active projects?';
+                ? {
+                    title: `Put ${site.name} on hold?`,
+                    message: 'It will be hidden from default active site selections.',
+                    confirmLabel: 'Put On Hold',
+                }
+                : {
+                    title: `Move ${site.name} back to active?`,
+                    message: 'It will appear again in attendance site selections.',
+                    confirmLabel: 'Make Active',
+                };
 
-        if (!window.confirm(message)) return;
+        if (!(await confirmDialog(dialog))) return;
 
-        updateSite(site.id, { status });
+        const saved = await updateSite(site.id, { status });
+        if (saved) {
+            const statusText = status === 'on-hold' ? 'on hold' : status;
+            toast.success(`${site.name} is now ${statusText}`);
+        }
     };
 
     return (
@@ -110,6 +137,7 @@ export default function SitesPage() {
                 </div>
                 <button
                     onClick={() => {
+                        if (!guardNewSite()) return;
                         setEditingSite(null);
                         setFormData({ name: '', location: '', budget: '' });
                         setIsAdding(true);
@@ -169,70 +197,64 @@ export default function SitesPage() {
             </div>
 
             {isAdding && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                    <div className="modal-card max-w-md">
-                        <div className="modal-header">
-                            <div>
-                                <h2 className="modal-title">{editingSite ? 'Edit Site' : 'Add New Site'}</h2>
-                                <p className="modal-subtitle">Site names appear in attendance and reports.</p>
-                            </div>
+                <Modal onClose={closeSiteModal} className="max-w-md">
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title">{editingSite ? 'Edit Site' : 'Add New Site'}</h2>
+                            <p className="modal-subtitle">Site names appear in attendance and reports.</p>
                         </div>
-                        <form onSubmit={handleSubmit}>
-                            <div className="form-field">
-                                <label className="label">Site Name</label>
-                                <input
-                                    required
-                                    type="text"
-                                    className="input"
-                                    value={formData.name}
-                                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                                    placeholder="e.g. Downtown Plaza"
-                                />
-                            </div>
-                            <div className="form-field">
-                                <label className="label">Location / Address</label>
-                                <input
-                                    required
-                                    type="text"
-                                    className="input"
-                                    value={formData.location}
-                                    onChange={e => setFormData({ ...formData, location: e.target.value })}
-                                    placeholder="e.g. 123 Main St"
-                                />
-                            </div>
-                            <div className="form-field">
-                                <label className="label">Budget (Optional)</label>
-                                <input
-                                    type="number"
-                                    className="input"
-                                    value={formData.budget}
-                                    onChange={e => setFormData({ ...formData, budget: e.target.value })}
-                                    placeholder="e.g. 500000"
-                                    min="0"
-                                />
-                            </div>
-                            <div className="flex justify-end gap-2 mt-6">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setIsAdding(false);
-                                        setEditingSite(null);
-                                        setFormData({ name: '', location: '', budget: '' });
-                                    }}
-                                    className="btn btn-outline"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="btn btn-primary"
-                                >
-                                    {editingSite ? 'Save Changes' : 'Save Site'}
-                                </button>
-                            </div>
-                        </form>
                     </div>
-                </div>
+                    <form onSubmit={handleSubmit}>
+                        <div className="form-field">
+                            <label className="label">Site Name</label>
+                            <input
+                                required
+                                type="text"
+                                className="input"
+                                value={formData.name}
+                                onChange={e => setFormData({ ...formData, name: e.target.value })}
+                                placeholder="e.g. Downtown Plaza"
+                            />
+                        </div>
+                        <div className="form-field">
+                            <label className="label">Location / Address</label>
+                            <input
+                                required
+                                type="text"
+                                className="input"
+                                value={formData.location}
+                                onChange={e => setFormData({ ...formData, location: e.target.value })}
+                                placeholder="e.g. 123 Main St"
+                            />
+                        </div>
+                        <div className="form-field">
+                            <label className="label">Budget (Optional)</label>
+                            <input
+                                type="number"
+                                className="input"
+                                value={formData.budget}
+                                onChange={e => setFormData({ ...formData, budget: e.target.value })}
+                                placeholder="e.g. 500000"
+                                min="0"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2 mt-6">
+                            <button
+                                type="button"
+                                onClick={closeSiteModal}
+                                className="btn btn-outline"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className="btn btn-primary"
+                            >
+                                {editingSite ? 'Save Changes' : 'Save Site'}
+                            </button>
+                        </div>
+                    </form>
+                </Modal>
             )}
 
             <div className="dashboard-grid sites-grid">

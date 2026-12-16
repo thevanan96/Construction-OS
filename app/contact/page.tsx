@@ -2,6 +2,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { ExternalLink, Globe2, Linkedin, Mail, Phone } from 'lucide-react';
 import { PublicHeader } from '@/components/PublicHeader';
+import { SiteFooter } from '@/components/SiteFooter';
 
 export default function ContactPage() {
   return (
@@ -73,12 +74,7 @@ export default function ContactPage() {
         </aside>
       </main>
 
-      <footer className="about-footer">
-        <span>© 2026 FieldMetrik by JTK LABS. All rights reserved.</span>
-        <nav aria-label="Contact">
-          <Link href="/">FieldMetrik</Link>
-        </nav>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

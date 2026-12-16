@@ -2,17 +2,21 @@
 
 import { useRef, useState } from 'react';
 import { useApp } from '@/lib/store';
+import { usePlan } from '@/lib/usePlan';
+import { Modal } from '@/components/Modal';
+import { confirmDialog, toast } from '@/lib/feedback';
 import { BadgeCheck, BriefcaseBusiness, Camera, Edit, Loader2, Phone, Plus, RotateCcw, Search, Trash2, TrendingUp, User, UserX, Users, X } from 'lucide-react';
 import { Employee } from '@/lib/types';
 import { removeAttachment, uploadAttachment, validateAttachmentFile } from '@/lib/storage';
 import { AttachmentImage } from '@/components/AttachmentImage';
 import { formatCurrency } from '@/lib/currency';
-import { getSriLankaDate } from '@/lib/dateUtils';
+import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 
 type EmployeeFilter = 'active' | 'inactive' | 'all';
 
 export default function EmployeesPage() {
     const { employees, user, addEmployee, updateEmployee, deleteEmployee } = useApp();
+    const { guardNewWorker } = usePlan();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
     const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -70,7 +74,7 @@ export default function EmployeesPage() {
 
         const validationError = validateAttachmentFile('employee-photos', file);
         if (validationError) {
-            alert(validationError);
+            toast.error("Couldn't use this photo", { description: validationError });
             return;
         }
 
@@ -87,7 +91,7 @@ export default function EmployeesPage() {
             setFormData(prev => ({ ...prev, photoPath: path }));
         } catch (err) {
             console.error('Error uploading photo:', err);
-            alert('Failed to upload photo. Please try again.');
+            toast.error('Photo upload failed', { description: 'Please check your connection and try again.' });
             setPhotoPreviewUrl(null);
         } finally {
             setIsUploadingPhoto(false);
@@ -100,6 +104,7 @@ export default function EmployeesPage() {
     };
 
     const handleOpenAdd = () => {
+        if (!guardNewWorker()) return;
         resetForm();
         setIsModalOpen(true);
     };
@@ -170,12 +175,14 @@ export default function EmployeesPage() {
         if (editingId) {
             // Update
             saved = await updateEmployee(editingId, employeeData);
+            if (saved) toast.success('Employee updated', { description: employeeData.name });
         } else {
             // Add
-            await addEmployee({
+            const added = await addEmployee({
                 ...employeeData,
                 active: true,
             });
+            if (added) toast.success('Employee added', { description: `${employeeData.name} can now be marked in attendance.` });
         }
 
         // Only clean up the old photo once the DB write actually succeeded — otherwise
@@ -260,7 +267,12 @@ export default function EmployeesPage() {
             updatedEmployee = { ...updatedEmployee, additionalRoles: updatedRoles };
         }
 
-        await updateEmployee(employeeId, updatedEmployee);
+        const rateSaved = await updateEmployee(employeeId, updatedEmployee);
+        if (rateSaved) {
+            toast.success('Rate increment saved', {
+                description: `${formatCurrency(newRateNum)} per day from ${formatDisplayDate(effectiveDate)}`,
+            });
+        }
 
         // Update local form data if we are currently editing this employee
         if (editingId === employeeId) {
@@ -287,25 +299,40 @@ export default function EmployeesPage() {
     };
 
     const handleDeactivate = async (employeeId: string) => {
-        if (!confirm('Deactivate this employee?\n\nThey will no longer appear in attendance and active workforce lists, but all historical attendance, salary, and payment records will be preserved.')) {
-            return;
-        }
+        const employeeName = employees.find(emp => emp.id === employeeId)?.name ?? 'this employee';
+        const confirmed = await confirmDialog({
+            title: `Deactivate ${employeeName}?`,
+            message: 'They will no longer appear in attendance and active workforce lists.\nAll historical attendance, salary, and payment records will be kept.',
+            confirmLabel: 'Deactivate',
+        });
+        if (!confirmed) return;
 
-        await updateEmployee(employeeId, { active: false });
+        if (await updateEmployee(employeeId, { active: false })) {
+            toast.success(`${employeeName} deactivated`, { description: 'You can reactivate them from the Inactive filter.' });
+        }
     };
 
     const handleReactivate = async (employeeId: string) => {
-        await updateEmployee(employeeId, { active: true });
+        const employeeName = employees.find(emp => emp.id === employeeId)?.name ?? 'Employee';
+        if (await updateEmployee(employeeId, { active: true })) {
+            toast.success(`${employeeName} reactivated`);
+        }
     };
 
     const handleDeleteInactive = async (employee: Employee) => {
         if (employee.active) return;
 
-        if (!confirm(`Permanently delete ${employee.name}?\n\nThis employee is inactive, but deleting will permanently remove their employee record and related history. This action cannot be undone.`)) {
-            return;
-        }
+        const confirmed = await confirmDialog({
+            title: `Permanently delete ${employee.name}?`,
+            message: 'This removes their employee record and all related attendance and payment history.\nThis cannot be undone.',
+            confirmLabel: 'Delete Employee',
+            tone: 'danger',
+        });
+        if (!confirmed) return;
 
-        await deleteEmployee(employee.id);
+        if (await deleteEmployee(employee.id)) {
+            toast.success(`${employee.name} deleted`);
+        }
     };
 
     const employeesByStatus = employees.filter(emp => {
@@ -417,296 +444,292 @@ export default function EmployeesPage() {
             </div>
 
             {isModalOpen && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                    <div className="modal-card">
-                        <div className="modal-header">
-                            <div>
-                                <h2 className="modal-title">{editingId ? 'Edit Employee' : 'Add New Employee'}</h2>
-                                <p className="modal-subtitle">Keep workforce records accurate for attendance and payroll.</p>
-                            </div>
-                            <button onClick={handleCloseModal} className="icon-button" type="button" aria-label="Close">
-                                <X size={24} />
-                            </button>
+                <Modal onClose={handleCloseModal}>
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title">{editingId ? 'Edit Employee' : 'Add New Employee'}</h2>
+                            <p className="modal-subtitle">Keep workforce records accurate for attendance and payroll.</p>
                         </div>
+                        <button onClick={handleCloseModal} className="icon-button" type="button" aria-label="Close">
+                            <X size={24} />
+                        </button>
+                    </div>
 
-                        <form onSubmit={handleSubmit}>
-                            <div className="employee-form-section-title">Profile</div>
+                    <form onSubmit={handleSubmit}>
+                        <div className="employee-form-section-title">Profile</div>
 
-                            <div className="form-field employee-photo-field">
-                                <label className="label">Photo</label>
-                                <div className="employee-photo-picker">
-                                    <button
-                                        type="button"
-                                        className="employee-photo-preview"
-                                        onClick={() => photoInputRef.current?.click()}
-                                        disabled={isUploadingPhoto}
-                                    >
-                                        {isUploadingPhoto ? (
-                                            <Loader2 size={22} className="animate-spin" />
-                                        ) : photoPreviewUrl ? (
-                                            // eslint-disable-next-line @next/next/no-img-element
-                                            <img src={photoPreviewUrl} alt="" />
-                                        ) : formData.photoPath ? (
-                                            <AttachmentImage
-                                                bucket="employee-photos"
-                                                path={formData.photoPath}
-                                                alt=""
-                                                fallback={<Camera size={22} />}
-                                            />
-                                        ) : (
-                                            <Camera size={22} />
-                                        )}
-                                    </button>
-                                    <div>
-                                        <div className="flex gap-2">
-                                            <button
-                                                type="button"
-                                                className="btn btn-outline btn-sm"
-                                                onClick={() => photoInputRef.current?.click()}
-                                                disabled={isUploadingPhoto}
-                                            >
-                                                {formData.photoPath ? 'Replace Photo' : 'Upload Photo'}
-                                            </button>
-                                            {formData.photoPath && !isUploadingPhoto && (
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-danger-subtle btn-sm"
-                                                    onClick={handleRemovePhoto}
-                                                >
-                                                    Remove
-                                                </button>
-                                            )}
-                                        </div>
-                                        <p className="helper-text">JPEG, PNG or WebP, up to 5MB.</p>
-                                    </div>
-                                    <input
-                                        ref={photoInputRef}
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp"
-                                        className="hidden"
-                                        onChange={handlePhotoChange}
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="form-field">
-                                <label className="label">Full Name</label>
-                                <input
-                                    required
-                                    type="text"
-                                    className="input"
-                                    value={formData.name}
-                                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                                    placeholder="e.g. John Doe"
-                                />
-                            </div>
-
-                            <div className="form-grid">
-                                <div className="form-field">
-                                    <label className="label">Role / Designation</label>
-                                    <input
-                                        required
-                                        type="text"
-                                        className="input"
-                                        value={formData.role}
-                                        onChange={e => setFormData({ ...formData, role: e.target.value })}
-                                        placeholder="e.g. Mason"
-                                    />
-                                </div>
-                                <div className="form-field">
-                                    <label className="label">Current Daily Rate</label>
-                                    <div className="flex gap-2">
-                                        <input
-                                            required
-                                            type="number"
-                                            className="input w-full"
-                                            value={formData.dailyRate}
-                                            onChange={e => setFormData({ ...formData, dailyRate: e.target.value })}
-                                            placeholder="50"
-                                            min="0"
-                                        />
-                                        {editingId && (
-                                            <button
-                                                type="button"
-                                                onClick={() => openIncrementModal(editingId, 'primary', Number(formData.dailyRate))}
-                                                className="btn btn-sm btn-outline text-blue-600 border-blue-200 hover:bg-blue-50 px-2"
-                                                title="Add Increment"
-                                            >
-                                                <TrendingUp size={16} />
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="employee-form-section-title">Roles & Rates</div>
-                            <div className="form-field border-t border-gray-100 pt-4">
-                                <div className="flex justify-between items-center mb-2">
-                                    <label className="label text-sm font-semibold text-gray-500">Secondary Roles (Optional)</label>
-                                    <button
-                                        type="button"
-                                        onClick={handleAddRole}
-                                        className="btn btn-sm btn-info flex items-center gap-1 text-xs"
-                                    >
-                                        <Plus size={14} /> Add Role
-                                    </button>
-                                </div>
-                                {formData.additionalRoles.map((role, index) => (
-                                    <div key={index} className="flex gap-2 mb-2 items-center">
-                                        <div className="flex-1">
-                                            <input
-                                                type="text"
-                                                placeholder="Role (e.g. Driver)"
-                                                className="input text-sm w-full"
-                                                value={role.role}
-                                                onChange={e => handleRoleChange(index, 'role', e.target.value)}
-                                                required
-                                            />
-                                        </div>
-                                        <div className="w-32">
-                                            <label className="text-xs text-gray-500 mb-1 block">Daily Rate</label>
-                                            <div className="flex gap-1">
-                                                <input
-                                                    type="number"
-                                                    placeholder="Rate"
-                                                    className="input text-sm w-full bg-white"
-                                                    value={role.dailyRate}
-                                                    onChange={e => handleRoleChange(index, 'dailyRate', Number(e.target.value))}
-                                                    required
-                                                    min="0"
-                                                />
-                                                {editingId && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => openIncrementModal(editingId, role.role, role.dailyRate)}
-                                                        className="btn btn-sm text-blue-600 hover:bg-blue-50 px-1 h-9 rounded border border-gray-200 bg-white"
-                                                        title="Add Increment"
-                                                    >
-                                                        <TrendingUp size={14} />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRemoveRole(index)}
-                                            className="btn btn-sm btn-danger-subtle btn-icon"
-                                            title="Remove Role"
-                                        >
-                                            <Trash2 size={16} />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div className="employee-form-section-title">Contact</div>
-                            <div className="form-field">
-                                <label className="label">Mobile Number</label>
-                                <input
-                                    required
-                                    type="tel"
-                                    className="input"
-                                    value={formData.phone}
-                                    onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                                    placeholder="e.g. 0771234567"
-                                />
-                            </div>
-
-                            <div className="form-field">
-                                <label className="label">NIC Number</label>
-                                <input
-                                    required
-                                    type="text"
-                                    className="input"
-                                    value={formData.nic}
-                                    onChange={e => setFormData({ ...formData, nic: e.target.value })}
-                                    placeholder="e.g. 960981306v"
-                                />
-                            </div>
-
-                            <div className="form-field">
-                                <label className="label">Joining Date</label>
-                                <input
-                                    required
-                                    type="date"
-                                    className="input"
-                                    value={formData.joinedDate}
-                                    onChange={e => setFormData({ ...formData, joinedDate: e.target.value })}
-                                />
-                            </div>
-                            <div className="flex justify-end gap-2 mt-6">
+                        <div className="form-field employee-photo-field">
+                            <label className="label">Photo</label>
+                            <div className="employee-photo-picker">
                                 <button
                                     type="button"
-                                    onClick={handleCloseModal}
-                                    className="btn btn-outline"
+                                    className="employee-photo-preview"
+                                    onClick={() => photoInputRef.current?.click()}
+                                    disabled={isUploadingPhoto}
                                 >
-                                    Cancel
+                                    {isUploadingPhoto ? (
+                                        <Loader2 size={22} className="animate-spin" />
+                                    ) : photoPreviewUrl ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img src={photoPreviewUrl} alt="" />
+                                    ) : formData.photoPath ? (
+                                        <AttachmentImage
+                                            bucket="employee-photos"
+                                            path={formData.photoPath}
+                                            alt=""
+                                            fallback={<Camera size={22} />}
+                                        />
+                                    ) : (
+                                        <Camera size={22} />
+                                    )}
                                 </button>
-                                <button
-                                    type="submit"
-                                    className="btn btn-primary"
-                                >
-                                    {editingId ? 'Update Employee' : 'Save Employee'}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
-
-            {/* Increment Modal */}
-            {showIncrementModal && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
-                    <div className="modal-card max-w-sm">
-                        <div className="modal-header">
-                            <div>
-                                <h3 className="modal-title">Add Rate Increment</h3>
-                                <p className="modal-subtitle">
-                                    {incrementData.roleName === 'primary' ? 'Primary Role' : incrementData.roleName}
-                                </p>
+                                <div>
+                                    <div className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            className="btn btn-outline btn-sm"
+                                            onClick={() => photoInputRef.current?.click()}
+                                            disabled={isUploadingPhoto}
+                                        >
+                                            {formData.photoPath ? 'Replace Photo' : 'Upload Photo'}
+                                        </button>
+                                        {formData.photoPath && !isUploadingPhoto && (
+                                            <button
+                                                type="button"
+                                                className="btn btn-danger-subtle btn-sm"
+                                                onClick={handleRemovePhoto}
+                                            >
+                                                Remove
+                                            </button>
+                                        )}
+                                    </div>
+                                    <p className="helper-text">JPEG, PNG or WebP, up to 5MB.</p>
+                                </div>
+                                <input
+                                    ref={photoInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    className="hidden"
+                                    onChange={handlePhotoChange}
+                                />
                             </div>
                         </div>
 
                         <div className="form-field">
-                            <label className="label">New Daily Rate</label>
+                            <label className="label">Full Name</label>
                             <input
-                                type="number"
-                                className="input text-lg font-bold"
-                                value={incrementData.newRate}
-                                onChange={e => setIncrementData({ ...incrementData, newRate: Number(e.target.value) })}
-                                autoFocus
+                                required
+                                type="text"
+                                className="input"
+                                value={formData.name}
+                                onChange={e => setFormData({ ...formData, name: e.target.value })}
+                                placeholder="e.g. John Doe"
                             />
-                            <p className="helper-text">Current rate: {formatCurrency(incrementData.currentRate)}</p>
                         </div>
 
-                        <div className="form-field mb-6">
-                            <label className="label">Effective From</label>
+                        <div className="form-grid">
+                            <div className="form-field">
+                                <label className="label">Role / Designation</label>
+                                <input
+                                    required
+                                    type="text"
+                                    className="input"
+                                    value={formData.role}
+                                    onChange={e => setFormData({ ...formData, role: e.target.value })}
+                                    placeholder="e.g. Mason"
+                                />
+                            </div>
+                            <div className="form-field">
+                                <label className="label">Current Daily Rate</label>
+                                <div className="flex gap-2">
+                                    <input
+                                        required
+                                        type="number"
+                                        className="input w-full"
+                                        value={formData.dailyRate}
+                                        onChange={e => setFormData({ ...formData, dailyRate: e.target.value })}
+                                        placeholder="50"
+                                        min="0"
+                                    />
+                                    {editingId && (
+                                        <button
+                                            type="button"
+                                            onClick={() => openIncrementModal(editingId, 'primary', Number(formData.dailyRate))}
+                                            className="btn btn-sm btn-outline text-blue-600 border-blue-200 hover:bg-blue-50 px-2"
+                                            title="Add Increment"
+                                        >
+                                            <TrendingUp size={16} />
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="employee-form-section-title">Roles & Rates</div>
+                        <div className="form-field border-t border-gray-100 pt-4">
+                            <div className="flex justify-between items-center mb-2">
+                                <label className="label text-sm font-semibold text-gray-500">Secondary Roles (Optional)</label>
+                                <button
+                                    type="button"
+                                    onClick={handleAddRole}
+                                    className="btn btn-sm btn-info flex items-center gap-1 text-xs"
+                                >
+                                    <Plus size={14} /> Add Role
+                                </button>
+                            </div>
+                            {formData.additionalRoles.map((role, index) => (
+                                <div key={index} className="flex gap-2 mb-2 items-center">
+                                    <div className="flex-1">
+                                        <input
+                                            type="text"
+                                            placeholder="Role (e.g. Driver)"
+                                            className="input text-sm w-full"
+                                            value={role.role}
+                                            onChange={e => handleRoleChange(index, 'role', e.target.value)}
+                                            required
+                                        />
+                                    </div>
+                                    <div className="w-32">
+                                        <label className="text-xs text-gray-500 mb-1 block">Daily Rate</label>
+                                        <div className="flex gap-1">
+                                            <input
+                                                type="number"
+                                                placeholder="Rate"
+                                                className="input text-sm w-full bg-white"
+                                                value={role.dailyRate}
+                                                onChange={e => handleRoleChange(index, 'dailyRate', Number(e.target.value))}
+                                                required
+                                                min="0"
+                                            />
+                                            {editingId && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => openIncrementModal(editingId, role.role, role.dailyRate)}
+                                                    className="btn btn-sm text-blue-600 hover:bg-blue-50 px-1 h-9 rounded border border-gray-200 bg-white"
+                                                    title="Add Increment"
+                                                >
+                                                    <TrendingUp size={14} />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleRemoveRole(index)}
+                                        className="btn btn-sm btn-danger-subtle btn-icon"
+                                        title="Remove Role"
+                                    >
+                                        <Trash2 size={16} />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="employee-form-section-title">Contact</div>
+                        <div className="form-field">
+                            <label className="label">Mobile Number</label>
                             <input
+                                required
+                                type="tel"
+                                className="input"
+                                value={formData.phone}
+                                onChange={e => setFormData({ ...formData, phone: e.target.value })}
+                                placeholder="e.g. 0771234567"
+                            />
+                        </div>
+
+                        <div className="form-field">
+                            <label className="label">NIC Number</label>
+                            <input
+                                required
+                                type="text"
+                                className="input"
+                                value={formData.nic}
+                                onChange={e => setFormData({ ...formData, nic: e.target.value })}
+                                placeholder="e.g. 960981306v"
+                            />
+                        </div>
+
+                        <div className="form-field">
+                            <label className="label">Joining Date</label>
+                            <input
+                                required
                                 type="date"
                                 className="input"
-                                value={incrementData.effectiveDate}
-                                onChange={e => setIncrementData({ ...incrementData, effectiveDate: e.target.value })}
+                                value={formData.joinedDate}
+                                onChange={e => setFormData({ ...formData, joinedDate: e.target.value })}
                             />
-                            <p className="text-xs text-gray-400 mt-1">Changes will apply to attendance marked on or after this date.</p>
                         </div>
-
-                        <div className="flex justify-end gap-2">
+                        <div className="flex justify-end gap-2 mt-6">
                             <button
-                                onClick={() => setShowIncrementModal(false)}
+                                type="button"
+                                onClick={handleCloseModal}
                                 className="btn btn-outline"
                             >
                                 Cancel
                             </button>
                             <button
-                                onClick={handleSaveIncrement}
+                                type="submit"
                                 className="btn btn-primary"
-                                disabled={incrementData.newRate <= 0}
                             >
-                                Save Increment
+                                {editingId ? 'Update Employee' : 'Save Employee'}
                             </button>
                         </div>
+                    </form>
+                </Modal>
+            )}
+
+            {/* Increment Modal */}
+            {showIncrementModal && (
+                <Modal onClose={() => setShowIncrementModal(false)} className="max-w-sm">
+                    <div className="modal-header">
+                        <div>
+                            <h3 className="modal-title">Add Rate Increment</h3>
+                            <p className="modal-subtitle">
+                                {incrementData.roleName === 'primary' ? 'Primary Role' : incrementData.roleName}
+                            </p>
+                        </div>
                     </div>
-                </div>
+
+                    <div className="form-field">
+                        <label className="label">New Daily Rate</label>
+                        <input
+                            type="number"
+                            className="input text-lg font-bold"
+                            value={incrementData.newRate}
+                            onChange={e => setIncrementData({ ...incrementData, newRate: Number(e.target.value) })}
+                            autoFocus
+                        />
+                        <p className="helper-text">Current rate: {formatCurrency(incrementData.currentRate)}</p>
+                    </div>
+
+                    <div className="form-field mb-6">
+                        <label className="label">Effective From</label>
+                        <input
+                            type="date"
+                            className="input"
+                            value={incrementData.effectiveDate}
+                            onChange={e => setIncrementData({ ...incrementData, effectiveDate: e.target.value })}
+                        />
+                        <p className="text-xs text-gray-400 mt-1">Changes will apply to attendance marked on or after this date.</p>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                        <button
+                            onClick={() => setShowIncrementModal(false)}
+                            className="btn btn-outline"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            onClick={handleSaveIncrement}
+                            className="btn btn-primary"
+                            disabled={incrementData.newRate <= 0}
+                        >
+                            Save Increment
+                        </button>
+                    </div>
+                </Modal>
             )}
 
             <div className="workbench-panel employees-workbench mb-6">

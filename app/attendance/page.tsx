@@ -5,7 +5,8 @@ import type { ElementType, FormEvent } from 'react';
 import { useApp } from '@/lib/store';
 import { BadgeDollarSign, CalendarDays, ChevronLeft, ChevronRight, Check, Clock, Plus, Search, Timer, Trash2, UserCheck, X } from 'lucide-react';
 import { Attendance, AttendanceStatus, Employee } from '@/lib/types';
-import { getSriLankaDate, shiftDate } from '@/lib/dateUtils';
+import { formatDisplayDate, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
+import { confirmDialog, toast } from '@/lib/feedback';
 import { getApplicableDailyRate, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 
@@ -268,36 +269,47 @@ export default function AttendancePage() {
         const amount = Number(advanceAmounts[getPendingKey(employee.id)]);
         if (!amount || amount <= 0) return;
 
-        await addPayment({
+        setAdvanceAmounts(prev => ({ ...prev, [getPendingKey(employee.id)]: '' }));
+
+        const saved = await addPayment({
             employeeId: employee.id,
             amount,
             date: selectedDate,
             type: 'advance',
             notes: 'Advance Payment'
         });
-
-        setAdvanceAmounts(prev => ({ ...prev, [getPendingKey(employee.id)]: '' }));
+        if (saved) toast.success(`Advance of ${formatCurrency(amount)} recorded`, { description: employee.name });
     };
 
     const deleteAdvancePayments = async (employee: Employee, paymentIds: string[]) => {
         if (paymentIds.length === 0) return;
 
-        const message = paymentIds.length > 1
-            ? `Delete all advance payments for ${employee.name} on ${selectedDate}?`
-            : `Delete advance payment for ${employee.name} on ${selectedDate}?`;
+        const confirmed = await confirmDialog({
+            title: paymentIds.length > 1
+                ? `Delete ${paymentIds.length} advance payments?`
+                : 'Delete advance payment?',
+            message: `For ${employee.name} on ${formatDisplayDate(selectedDate)}.\nThis cannot be undone.`,
+            confirmLabel: 'Delete',
+            tone: 'danger',
+        });
+        if (!confirmed) return;
 
-        if (!confirm(message)) return;
-
-        await Promise.all(paymentIds.map(paymentId => deletePayment(paymentId)));
+        const results = await Promise.all(paymentIds.map(paymentId => deletePayment(paymentId)));
+        if (results.every(Boolean)) toast.success(paymentIds.length > 1 ? 'Advance payments deleted' : 'Advance payment deleted');
     };
 
-    const markAllPresent = () => {
+    const markAllPresent = async () => {
         if (activeEmployees.length === 0) return;
 
-        const confirmed = confirm(`Mark all ${activeEmployees.length} active employees as present on ${selectedDate}?`);
+        const confirmed = await confirmDialog({
+            title: `Mark all ${activeEmployees.length} active employees present?`,
+            message: `This sets a full day (08:00–18:30) for everyone on ${formatDisplayDate(selectedDate)}, replacing any times already entered.`,
+            confirmLabel: 'Mark All Present',
+        });
         if (!confirmed) return;
 
         activeEmployees.forEach(employee => setStatus(employee, 'present'));
+        toast.success(`${activeEmployees.length} employees marked present`, { description: formatDisplayDate(selectedDate) });
     };
 
     const quickFilteredEmployees = filteredEmployees.filter(employee => {

@@ -3,8 +3,12 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useApp } from '@/lib/store';
+import { usePlan } from '@/lib/usePlan';
+import { PlanNotice } from '@/components/PlanNotice';
+import { Modal } from '@/components/Modal';
+import { confirmDialog, toast } from '@/lib/feedback';
 import { AlertTriangle, BadgeDollarSign, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FileText, Loader2, Paperclip, Pencil, Receipt, Search, Timer, Trash2, Wallet, X } from 'lucide-react';
-import { getCurrentMonthRange, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
+import { formatDisplayDate, getCurrentMonthRange, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
 import { Employee } from '@/lib/types';
 import { calculateAttendanceRecordsEarnings, calculateAttendanceSegmentCosts, getAttendanceHours } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
@@ -20,6 +24,7 @@ const formatPaymentType = (type?: string) => {
 
 export default function SalaryPage() {
     const { employees, attendance, payments, user, addPayment, updatePayment, deletePayment, sites } = useApp();
+    const { guardFeature } = usePlan();
     const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
     const [viewDetailsEmployee, setViewDetailsEmployee] = useState<string | null>(null);
     const [payAmount, setPayAmount] = useState('');
@@ -52,7 +57,7 @@ export default function SalaryPage() {
 
         const validationError = validateAttachmentFile('payment-receipts', file);
         if (validationError) {
-            alert(validationError);
+            toast.error("Couldn't use this receipt", { description: validationError });
             return;
         }
 
@@ -66,7 +71,7 @@ export default function SalaryPage() {
             onUploaded(path);
         } catch (err) {
             console.error('Error uploading receipt:', err);
-            alert('Failed to upload receipt. Please try again.');
+            toast.error('Receipt upload failed', { description: 'Please check your connection and try again.' });
         } finally {
             setUploading(false);
         }
@@ -92,7 +97,7 @@ export default function SalaryPage() {
             newTab.location.href = url;
         } else {
             newTab?.close();
-            alert('Could not load receipt. Please try again.');
+            toast.error('Could not open receipt', { description: 'Please check your connection and try again.' });
         }
     };
 
@@ -127,13 +132,21 @@ export default function SalaryPage() {
         };
     };
 
-    const handlePay = (e: React.FormEvent) => {
+    const handleClosePayModal = () => {
+        if (payReceiptPath) removeAttachment('payment-receipts', payReceiptPath).catch(err => console.error('Error removing receipt:', err));
+        setSelectedEmployee(null);
+        setPayReceiptPath(undefined);
+    };
+
+    const handlePay = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!selectedEmployee || !payAmount) return;
 
-        addPayment({
+        const amount = Number(payAmount);
+        const employeeName = employees.find(emp => emp.id === selectedEmployee)?.name;
+        const paymentRequest = addPayment({
             employeeId: selectedEmployee,
-            amount: Number(payAmount),
+            amount,
             date: selectedDate, // Use selected date for payment
             type: 'salary',
             notes: 'Manual Payment',
@@ -143,6 +156,22 @@ export default function SalaryPage() {
         setSelectedEmployee(null);
         setPayAmount('');
         setPayReceiptPath(undefined);
+
+        if (await paymentRequest) {
+            toast.success(`Payment of ${formatCurrency(amount)} recorded`, { description: employeeName });
+        }
+    };
+
+    const handleDeletePayment = async (payment: { id: string; amount: number; date: string }) => {
+        const confirmed = await confirmDialog({
+            title: `Delete payment of ${formatCurrency(payment.amount)}?`,
+            message: `Paid on ${formatDisplayDate(payment.date)}.\nThe employee's balance will go up by this amount. This cannot be undone.`,
+            confirmLabel: 'Delete Payment',
+            tone: 'danger',
+        });
+        if (!confirmed) return;
+
+        if (await deletePayment(payment.id)) toast.success('Payment deleted');
     };
 
     const currentMonthRange = getCurrentMonthRange();
@@ -164,6 +193,7 @@ export default function SalaryPage() {
     const totalBalanceAll = employeeFinancials.reduce((sum, item) => sum + item.financials.balance, 0);
 
     const handleExportLedgerCSV = () => {
+        if (!guardFeature('exports')) return;
         const rows: (string | number)[][] = filteredFinancials.map(({ employee, financials }) => [
             employee.name,
             employee.role,
@@ -181,6 +211,7 @@ export default function SalaryPage() {
     };
 
     const handleExportPaymentLogCSV = () => {
+        if (!guardFeature('exports')) return;
         const rows: (string | number)[][] = todaysPayments.map(p => {
             const emp = employees.find(e => e.id === p.employeeId);
             return [emp?.name || 'Unknown', formatPaymentType(p.type), p.notes || '', p.amount];
@@ -195,6 +226,7 @@ export default function SalaryPage() {
 
     return (
         <div className="shell payments-page">
+            <PlanNotice feature="wages" />
             <div className="page-header payments-header flex-col md:flex-row gap-4 items-start md:items-end">
                 <div>
                     <div className="page-kicker">Payroll</div>
@@ -462,368 +494,225 @@ export default function SalaryPage() {
             {/* Details Modal */}
             {
                 detailsEmployee && (
-                    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                        <div className="modal-card salary-details-modal">
-                            <div className="modal-header">
-                                <div>
-                                    <h2 className="modal-title">{detailsEmployee.name}</h2>
-                                    <p className="modal-subtitle">Attendance and payment history</p>
-                                </div>
-                                <button onClick={() => setViewDetailsEmployee(null)} className="icon-button" type="button" aria-label="Close">
-                                    <X size={24} />
-                                </button>
-                            </div>
-
-                            <div className="mb-8">
-                                <h3 className="label mb-3">Attendance History</h3>
-                                <div className="table-container">
-                                    <table>
-                                        <thead>
-                                            <tr>
-                                                <th>Date</th>
-                                                <th>Role</th>
-                                                <th>Site</th>
-                                                <th>Time / Status</th>
-                                                <th className="text-right">Earned</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {calculateAttendanceSegmentCosts(detailsEmployee, attendance.filter(a => a.employeeId === detailsEmployee.id))
-                                                .sort((a, b) => new Date(b.record.date).getTime() - new Date(a.record.date).getTime())
-                                                .map(({ record, cost }) => {
-                                                    let displayTime = '';
-
-                                                    const recordRole = record.role || detailsEmployee.role;
-
-                                                    if (record.workingHours !== undefined) {
-                                                        displayTime = `${record.workingHours} Hrs`;
-                                                        if (record.startTime && record.endTime) {
-                                                            displayTime += ` (${record.startTime} - ${record.endTime})`;
-                                                        }
-                                                    } else {
-                                                        if (record.status === 'present') displayTime = 'Full Day (10.5h)';
-                                                        if (record.status === 'half-day') displayTime = 'Half Day (5h)';
-                                                    }
-
-                                                    return (
-                                                        <tr key={record.id}>
-                                                            <td className="font-mono text-sm">{record.date.split('T')[0]}</td>
-                                                            <td className="text-sm text-[var(--color-primary)] font-medium">
-                                                                {recordRole}
-                                                            </td>
-                                                            <td className="text-sm">
-                                                                {record.site ? (sites.find(s => s.id === record.site)?.name || 'Unknown Site') : '-'}
-                                                            </td>
-                                                            <td className="text-sm font-medium">
-                                                                {displayTime || record.status}
-                                                            </td>
-                                                            <td className="text-right font-mono">{formatCurrency(cost)}</td>
-                                                        </tr>
-                                                    )
-                                                })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-
+                    <Modal onClose={() => setViewDetailsEmployee(null)} className="salary-details-modal">
+                        <div className="modal-header">
                             <div>
-                                <h3 className="label mb-3">Payment History</h3>
-                                <div className="table-container">
-                                    <table>
-                                        <thead>
-                                            <tr>
-                                                <th>Date</th>
-                                                <th>Type</th>
-                                                <th>Notes</th>
-                                                <th className="text-right">Amount</th>
-                                                <th className="text-right">Actions</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {payments
-                                                .filter(p => p.employeeId === detailsEmployee.id)
-                                                .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                                                .map(payment => (
-                                                    <tr key={payment.id} className="group hover:bg-gray-50">
-                                                        <td className="font-mono text-sm">{payment.date.split('T')[0]}</td>
-                                                        <td>
-                                                            <span className={`payment-type-badge payment-type-${payment.type || 'salary'}`}>{formatPaymentType(payment.type)}</span>
+                                <h2 className="modal-title">{detailsEmployee.name}</h2>
+                                <p className="modal-subtitle">Attendance and payment history</p>
+                            </div>
+                            <button onClick={() => setViewDetailsEmployee(null)} className="icon-button" type="button" aria-label="Close">
+                                <X size={24} />
+                            </button>
+                        </div>
+
+                        <div className="mb-8">
+                            <h3 className="label mb-3">Attendance History</h3>
+                            <div className="table-container">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th>
+                                            <th>Role</th>
+                                            <th>Site</th>
+                                            <th>Time / Status</th>
+                                            <th className="text-right">Earned</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {calculateAttendanceSegmentCosts(detailsEmployee, attendance.filter(a => a.employeeId === detailsEmployee.id))
+                                            .sort((a, b) => new Date(b.record.date).getTime() - new Date(a.record.date).getTime())
+                                            .map(({ record, cost }) => {
+                                                let displayTime = '';
+
+                                                const recordRole = record.role || detailsEmployee.role;
+
+                                                if (record.workingHours !== undefined) {
+                                                    displayTime = `${record.workingHours} Hrs`;
+                                                    if (record.startTime && record.endTime) {
+                                                        displayTime += ` (${record.startTime} - ${record.endTime})`;
+                                                    }
+                                                } else {
+                                                    if (record.status === 'present') displayTime = 'Full Day (10.5h)';
+                                                    if (record.status === 'half-day') displayTime = 'Half Day (5h)';
+                                                }
+
+                                                return (
+                                                    <tr key={record.id}>
+                                                        <td className="font-mono text-sm">{record.date.split('T')[0]}</td>
+                                                        <td className="text-sm text-[var(--color-primary)] font-medium">
+                                                            {recordRole}
                                                         </td>
-                                                        <td className="text-sm text-[var(--color-text-muted)]">
-                                                            {payment.notes || '-'}
-                                                            {payment.receiptPath && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="receipt-attachment-link ml-2"
-                                                                    onClick={() => handleOpenReceipt(payment.receiptPath!)}
-                                                                    title="View receipt"
-                                                                >
-                                                                    <Paperclip size={12} />
-                                                                    Receipt
-                                                                </button>
-                                                            )}
+                                                        <td className="text-sm">
+                                                            {record.site ? (sites.find(s => s.id === record.site)?.name || 'Unknown Site') : '-'}
                                                         </td>
-                                                        <td className="text-right font-mono font-bold text-[var(--color-success)]">{formatCurrency(payment.amount)}</td>
-                                                        <td className="text-right flex justify-end gap-2">
-                                                            <button
-                                                                onClick={() => {
-                                                                    setEditingPayment({
-                                                                        id: payment.id,
-                                                                        amount: payment.amount.toString(),
-                                                                        date: payment.date.split('T')[0],
-                                                                        notes: payment.notes || '',
-                                                                        receiptPath: payment.receiptPath
-                                                                    });
-                                                                    setInitialEditReceiptPath(payment.receiptPath);
-                                                                }}
-                                                                className="p-1 text-blue-600 hover:bg-blue-50 rounded"
-                                                                title="Edit"
-                                                            >
-                                                                <Pencil size={14} />
-                                                            </button>
-                                                            <button
-                                                                onClick={() => {
-                                                                    if (confirm('Are you sure you want to delete this payment?')) {
-                                                                        deletePayment(payment.id);
-                                                                    }
-                                                                }}
-                                                                className="p-1 text-red-600 hover:bg-red-50 rounded"
-                                                                title="Delete"
-                                                            >
-                                                                <Trash2 size={14} />
-                                                            </button>
+                                                        <td className="text-sm font-medium">
+                                                            {displayTime || record.status}
                                                         </td>
+                                                        <td className="text-right font-mono">{formatCurrency(cost)}</td>
                                                     </tr>
-                                                ))}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                                )
+                                            })}
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
-                    </div>
+
+                        <div>
+                            <h3 className="label mb-3">Payment History</h3>
+                            <div className="table-container">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th>
+                                            <th>Type</th>
+                                            <th>Notes</th>
+                                            <th className="text-right">Amount</th>
+                                            <th className="text-right">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {payments
+                                            .filter(p => p.employeeId === detailsEmployee.id)
+                                            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                                            .map(payment => (
+                                                <tr key={payment.id} className="group hover:bg-gray-50">
+                                                    <td className="font-mono text-sm">{payment.date.split('T')[0]}</td>
+                                                    <td>
+                                                        <span className={`payment-type-badge payment-type-${payment.type || 'salary'}`}>{formatPaymentType(payment.type)}</span>
+                                                    </td>
+                                                    <td className="text-sm text-[var(--color-text-muted)]">
+                                                        {payment.notes || '-'}
+                                                        {payment.receiptPath && (
+                                                            <button
+                                                                type="button"
+                                                                className="receipt-attachment-link ml-2"
+                                                                onClick={() => handleOpenReceipt(payment.receiptPath!)}
+                                                                title="View receipt"
+                                                            >
+                                                                <Paperclip size={12} />
+                                                                Receipt
+                                                            </button>
+                                                        )}
+                                                    </td>
+                                                    <td className="text-right font-mono font-bold text-[var(--color-success)]">{formatCurrency(payment.amount)}</td>
+                                                    <td className="text-right flex justify-end gap-2">
+                                                        <button
+                                                            onClick={() => {
+                                                                setEditingPayment({
+                                                                    id: payment.id,
+                                                                    amount: payment.amount.toString(),
+                                                                    date: payment.date.split('T')[0],
+                                                                    notes: payment.notes || '',
+                                                                    receiptPath: payment.receiptPath
+                                                                });
+                                                                setInitialEditReceiptPath(payment.receiptPath);
+                                                            }}
+                                                            className="p-1 text-blue-600 hover:bg-blue-50 rounded"
+                                                            title="Edit payment"
+                                                            aria-label="Edit payment"
+                                                        >
+                                                            <Pencil size={14} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleDeletePayment(payment)}
+                                                            className="p-1 text-red-600 hover:bg-red-50 rounded"
+                                                            title="Delete payment"
+                                                            aria-label="Delete payment"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </Modal>
                 )
             }
 
             {/* Payment Modal */}
             {
                 selectedEmployee && activeEmployee && (
-                    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-                        <div className="modal-card max-w-sm">
-                            <div className="modal-header">
-                                <div>
-                                    <h3 className="modal-title">Pay {activeEmployee.name}</h3>
-                                    <p className="modal-subtitle">Record a salary payment for the selected date.</p>
-                                </div>
-                            </div>
-                            {/* Same Payment Modal Content */}
-                            <div className="payment-modal-balance">
-                                <div className="flex justify-between mb-1">
-                                    <span className="text-gray-500">Balance Due:</span>
-                                    <span className="font-bold">{formatCurrency(getFinancials(activeEmployee).balance)}</span>
-                                </div>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline btn-sm btn-block mt-4"
-                                    onClick={() => setPayAmount(Math.max(0, getFinancials(activeEmployee).balance).toString())}
-                                    disabled={getFinancials(activeEmployee).balance <= 0}
-                                >
-                                    Fill Full Balance
-                                </button>
-                            </div>
-
-                            <form onSubmit={handlePay}>
-                                <div className="mb-4">
-                                    <label className="label">Amount to Pay</label>
-                                    <input
-                                        type="number"
-                                        className="input text-lg"
-                                        autoFocus
-                                        placeholder="0.00"
-                                        value={payAmount}
-                                        onChange={e => setPayAmount(e.target.value)}
-                                        min="1"
-                                        required
-                                    />
-                                </div>
-
-                                <div className="mb-4">
-                                    <label className="label">Receipt (Optional)</label>
-                                    <div className="receipt-upload-row">
-                                        <button
-                                            type="button"
-                                            className="btn btn-outline btn-sm"
-                                            onClick={() => payReceiptInputRef.current?.click()}
-                                            disabled={isUploadingReceipt}
-                                        >
-                                            {isUploadingReceipt ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
-                                            {payReceiptPath ? 'Replace Receipt' : 'Attach Receipt'}
-                                        </button>
-                                        {payReceiptPath && !isUploadingReceipt && (
-                                            <button
-                                                type="button"
-                                                className="p-1 text-red-600 hover:bg-red-50 rounded"
-                                                onClick={() => {
-                                                    removeAttachment('payment-receipts', payReceiptPath).catch(err => console.error('Error removing receipt:', err));
-                                                    setPayReceiptPath(undefined);
-                                                }}
-                                                title="Remove receipt"
-                                            aria-label="Remove receipt"
-                                            >
-                                                <X size={16} />
-                                            </button>
-                                        )}
-                                    </div>
-                                    <input
-                                        ref={payReceiptInputRef}
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp,application/pdf"
-                                        className="hidden"
-                                        onChange={e => handleReceiptFileChange(e, payReceiptPath, undefined, setPayReceiptPath, setIsUploadingReceipt)}
-                                    />
-                                </div>
-
-                                <div className="flex justify-end gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (payReceiptPath) removeAttachment('payment-receipts', payReceiptPath).catch(err => console.error('Error removing receipt:', err));
-                                            setSelectedEmployee(null);
-                                            setPayReceiptPath(undefined);
-                                        }}
-                                        className="btn btn-outline"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        className="btn btn-primary"
-                                    >
-                                        Confirm Payment
-                                    </button>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                )
-            }
-
-            {/* Edit Payment Modal */}
-            {editingPayment && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
-                    <div className="modal-card max-w-sm">
+                    <Modal onClose={handleClosePayModal} className="max-w-sm">
                         <div className="modal-header">
                             <div>
-                                <h3 className="modal-title">Edit Payment</h3>
-                                <p className="modal-subtitle">Update amount, date, or notes.</p>
+                                <h3 className="modal-title">Pay {activeEmployee.name}</h3>
+                                <p className="modal-subtitle">Record a salary payment for the selected date.</p>
                             </div>
-                            <button onClick={handleCloseEditPaymentModal} className="icon-button" type="button" aria-label="Close">
-                                <X size={20} />
+                        </div>
+                        {/* Same Payment Modal Content */}
+                        <div className="payment-modal-balance">
+                            <div className="flex justify-between mb-1">
+                                <span className="text-gray-500">Balance Due:</span>
+                                <span className="font-bold">{formatCurrency(getFinancials(activeEmployee).balance)}</span>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn btn-outline btn-sm btn-block mt-4"
+                                onClick={() => setPayAmount(Math.max(0, getFinancials(activeEmployee).balance).toString())}
+                                disabled={getFinancials(activeEmployee).balance <= 0}
+                            >
+                                Fill Full Balance
                             </button>
                         </div>
 
-                        <form onSubmit={async (e) => {
-                            e.preventDefault();
-                            if (editingPayment) {
-                                const saved = await updatePayment(editingPayment.id, {
-                                    amount: Number(editingPayment.amount),
-                                    date: editingPayment.date,
-                                    notes: editingPayment.notes,
-                                    receiptPath: editingPayment.receiptPath
-                                });
-                                // Only clean up the old receipt once the DB write actually succeeded —
-                                // otherwise the DB still points at it (e.g. save failed/rolled back offline)
-                                // and deleting it here would leave a broken reference.
-                                if (saved && initialEditReceiptPath && initialEditReceiptPath !== editingPayment.receiptPath) {
-                                    removeAttachment('payment-receipts', initialEditReceiptPath).catch(err => console.error('Error removing old receipt:', err));
-                                }
-                                setEditingPayment(null);
-                                setInitialEditReceiptPath(undefined);
-                            }
-                        }}>
-                            <div className="mb-3">
-                                <label className="label">Date</label>
-                                <input
-                                    type="date"
-                                    className="input w-full"
-                                    value={editingPayment.date}
-                                    onChange={e => setEditingPayment({ ...editingPayment, date: e.target.value })}
-                                    required
-                                />
-                            </div>
-                            <div className="mb-3">
-                                <label className="label">Amount</label>
+                        <form onSubmit={handlePay}>
+                            <div className="mb-4">
+                                <label className="label">Amount to Pay</label>
                                 <input
                                     type="number"
-                                    className="input w-full"
-                                    value={editingPayment.amount}
-                                    onChange={e => setEditingPayment({ ...editingPayment, amount: e.target.value })}
+                                    className="input text-lg"
+                                    autoFocus
+                                    placeholder="0.00"
+                                    value={payAmount}
+                                    onChange={e => setPayAmount(e.target.value)}
+                                    min="1"
                                     required
-                                    min="0"
-                                />
-                            </div>
-                            <div className="mb-3">
-                                <label className="label">Notes</label>
-                                <input
-                                    type="text"
-                                    className="input w-full"
-                                    value={editingPayment.notes}
-                                    onChange={e => setEditingPayment({ ...editingPayment, notes: e.target.value })}
                                 />
                             </div>
 
                             <div className="mb-4">
-                                <label className="label">Receipt</label>
+                                <label className="label">Receipt (Optional)</label>
                                 <div className="receipt-upload-row">
-                                    {editingPayment.receiptPath && (
-                                        <button
-                                            type="button"
-                                            className="receipt-attachment-link"
-                                            onClick={() => handleOpenReceipt(editingPayment.receiptPath!)}
-                                        >
-                                            <Paperclip size={14} />
-                                            View current
-                                        </button>
-                                    )}
                                     <button
                                         type="button"
                                         className="btn btn-outline btn-sm"
-                                        onClick={() => editReceiptInputRef.current?.click()}
-                                        disabled={isUploadingEditReceipt}
+                                        onClick={() => payReceiptInputRef.current?.click()}
+                                        disabled={isUploadingReceipt}
                                     >
-                                        {isUploadingEditReceipt ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
-                                        {editingPayment.receiptPath ? 'Replace' : 'Attach'}
+                                        {isUploadingReceipt ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+                                        {payReceiptPath ? 'Replace Receipt' : 'Attach Receipt'}
                                     </button>
-                                    {editingPayment.receiptPath && !isUploadingEditReceipt && (
+                                    {payReceiptPath && !isUploadingReceipt && (
                                         <button
                                             type="button"
                                             className="p-1 text-red-600 hover:bg-red-50 rounded"
-                                            onClick={() => setEditingPayment({ ...editingPayment, receiptPath: undefined })}
+                                            onClick={() => {
+                                                removeAttachment('payment-receipts', payReceiptPath).catch(err => console.error('Error removing receipt:', err));
+                                                setPayReceiptPath(undefined);
+                                            }}
                                             title="Remove receipt"
-                                            aria-label="Remove receipt"
+                                        aria-label="Remove receipt"
                                         >
                                             <X size={16} />
                                         </button>
                                     )}
                                 </div>
                                 <input
-                                    ref={editReceiptInputRef}
+                                    ref={payReceiptInputRef}
                                     type="file"
                                     accept="image/jpeg,image/png,image/webp,application/pdf"
                                     className="hidden"
-                                    onChange={e => handleReceiptFileChange(
-                                        e,
-                                        editingPayment.receiptPath,
-                                        initialEditReceiptPath,
-                                        (path) => setEditingPayment(prev => prev ? { ...prev, receiptPath: path } : prev),
-                                        setIsUploadingEditReceipt
-                                    )}
+                                    onChange={e => handleReceiptFileChange(e, payReceiptPath, undefined, setPayReceiptPath, setIsUploadingReceipt)}
                                 />
                             </div>
 
                             <div className="flex justify-end gap-2">
                                 <button
                                     type="button"
-                                    onClick={handleCloseEditPaymentModal}
+                                    onClick={handleClosePayModal}
                                     className="btn btn-outline"
                                 >
                                     Cancel
@@ -832,12 +721,144 @@ export default function SalaryPage() {
                                     type="submit"
                                     className="btn btn-primary"
                                 >
-                                    Save Changes
+                                    Confirm Payment
                                 </button>
                             </div>
                         </form>
+                    </Modal>
+                )
+            }
+
+            {/* Edit Payment Modal */}
+            {editingPayment && (
+                <Modal onClose={handleCloseEditPaymentModal} className="max-w-sm">
+                    <div className="modal-header">
+                        <div>
+                            <h3 className="modal-title">Edit Payment</h3>
+                            <p className="modal-subtitle">Update amount, date, or notes.</p>
+                        </div>
+                        <button onClick={handleCloseEditPaymentModal} className="icon-button" type="button" aria-label="Close">
+                            <X size={20} />
+                        </button>
                     </div>
-                </div>
+
+                    <form onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (editingPayment) {
+                            const saved = await updatePayment(editingPayment.id, {
+                                amount: Number(editingPayment.amount),
+                                date: editingPayment.date,
+                                notes: editingPayment.notes,
+                                receiptPath: editingPayment.receiptPath
+                            });
+                            // Only clean up the old receipt once the DB write actually succeeded —
+                            // otherwise the DB still points at it (e.g. save failed/rolled back offline)
+                            // and deleting it here would leave a broken reference.
+                            if (saved) toast.success('Payment updated');
+                            if (saved && initialEditReceiptPath && initialEditReceiptPath !== editingPayment.receiptPath) {
+                                removeAttachment('payment-receipts', initialEditReceiptPath).catch(err => console.error('Error removing old receipt:', err));
+                            }
+                            setEditingPayment(null);
+                            setInitialEditReceiptPath(undefined);
+                        }
+                    }}>
+                        <div className="mb-3">
+                            <label className="label">Date</label>
+                            <input
+                                type="date"
+                                className="input w-full"
+                                value={editingPayment.date}
+                                onChange={e => setEditingPayment({ ...editingPayment, date: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div className="mb-3">
+                            <label className="label">Amount</label>
+                            <input
+                                type="number"
+                                className="input w-full"
+                                value={editingPayment.amount}
+                                onChange={e => setEditingPayment({ ...editingPayment, amount: e.target.value })}
+                                required
+                                min="0"
+                            />
+                        </div>
+                        <div className="mb-3">
+                            <label className="label">Notes</label>
+                            <input
+                                type="text"
+                                className="input w-full"
+                                value={editingPayment.notes}
+                                onChange={e => setEditingPayment({ ...editingPayment, notes: e.target.value })}
+                            />
+                        </div>
+
+                        <div className="mb-4">
+                            <label className="label">Receipt</label>
+                            <div className="receipt-upload-row">
+                                {editingPayment.receiptPath && (
+                                    <button
+                                        type="button"
+                                        className="receipt-attachment-link"
+                                        onClick={() => handleOpenReceipt(editingPayment.receiptPath!)}
+                                    >
+                                        <Paperclip size={14} />
+                                        View current
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() => editReceiptInputRef.current?.click()}
+                                    disabled={isUploadingEditReceipt}
+                                >
+                                    {isUploadingEditReceipt ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
+                                    {editingPayment.receiptPath ? 'Replace' : 'Attach'}
+                                </button>
+                                {editingPayment.receiptPath && !isUploadingEditReceipt && (
+                                    <button
+                                        type="button"
+                                        className="p-1 text-red-600 hover:bg-red-50 rounded"
+                                        onClick={() => setEditingPayment({ ...editingPayment, receiptPath: undefined })}
+                                        title="Remove receipt"
+                                        aria-label="Remove receipt"
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                )}
+                            </div>
+                            <input
+                                ref={editReceiptInputRef}
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,application/pdf"
+                                className="hidden"
+                                onChange={e => handleReceiptFileChange(
+                                    e,
+                                    editingPayment.receiptPath,
+                                    initialEditReceiptPath,
+                                    (path) => setEditingPayment(prev => prev ? { ...prev, receiptPath: path } : prev),
+                                    setIsUploadingEditReceipt
+                                )}
+                            />
+                        </div>
+
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={handleCloseEditPaymentModal}
+                                className="btn btn-outline"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                className="btn btn-primary"
+                            >
+                                Save Changes
+                            </button>
+                        </div>
+                    </form>
+                </Modal>
             )}
 
         </div >

@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useApp } from '@/lib/store';
+import { usePlan } from '@/lib/usePlan';
+import { PlanNotice } from '@/components/PlanNotice';
 import { BadgeDollarSign, CalendarDays, Clock, Download, Filter, FileText, Package, Target, Users } from 'lucide-react';
 import { calculateAttendanceSegmentCosts } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
@@ -10,6 +12,7 @@ import { formatCurrency } from '@/lib/currency';
 
 export default function ReportsPage() {
     const { employees, attendance, expenses, sites } = useApp();
+    const { guardFeature, can } = usePlan();
     const [reportSite, setReportSite] = useState('');
     const [reportStart, setReportStart] = useState('');
     const [reportEnd, setReportEnd] = useState('');
@@ -84,6 +87,7 @@ export default function ReportsPage() {
     const selectedSiteName = reportSite ? sites.find(s => s.id === reportSite)?.name || 'Selected site' : 'All sites';
 
     const handleExportCSV = () => {
+        if (!guardFeature('exports')) return;
         if (!reportData) return;
 
         const rows: (string | number)[][] = reportData.rows.map(item => [
@@ -102,6 +106,7 @@ export default function ReportsPage() {
     };
 
     const handleExportExpensesCSV = () => {
+        if (!guardFeature('exports')) return;
         if (!reportData) return;
 
         const rows: (string | number)[][] = reportData.expenseRows.map(expense => [
@@ -120,6 +125,21 @@ export default function ReportsPage() {
             rows
         );
     };
+
+    if (!can('reports')) {
+        return (
+            <div className="shell reports-page">
+                <div className="page-header reports-header">
+                    <div>
+                        <div className="page-kicker">Analysis</div>
+                        <h1 className="page-title">Reports</h1>
+                        <p className="page-subtitle">Labor and expense costs by site and date range.</p>
+                    </div>
+                </div>
+                <PlanNotice feature="reports" />
+            </div>
+        );
+    }
 
     return (
         <div className="shell reports-page">

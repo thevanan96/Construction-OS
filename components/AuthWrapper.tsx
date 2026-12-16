@@ -2,6 +2,7 @@
 
 import { useApp } from '@/lib/store';
 import { Navbar } from '@/components/Navbar';
+import { PlanBanner } from '@/components/PlanBanner';
 import Image from 'next/image';
 import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -11,7 +12,8 @@ export function AuthWrapper({ children }: { children: React.ReactNode }) {
     const path = usePathname();
     const isAuthPage = path === '/login' || path === '/signup';
     const isPublicPage = path === '/' || isAuthPage || path === '/features' || path === '/contact'
-        || path === '/forgot-password' || path === '/reset-password';
+        || path === '/forgot-password' || path === '/reset-password'
+        || path === '/pricing' || path === '/privacy' || path === '/terms' || path === '/refund';
     const router = useRouter();
 
     useEffect(() => {
@@ -52,6 +54,7 @@ export function AuthWrapper({ children }: { children: React.ReactNode }) {
         <div className="app-layout-horizontal">
             <Navbar />
             <main className="main-content-horizontal">
+                <PlanBanner />
                 {children}
             </main>
         </div>

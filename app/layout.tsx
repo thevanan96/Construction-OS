@@ -3,6 +3,8 @@ import { Inter } from 'next/font/google';
 import './globals.css';
 import { AppProvider } from '@/lib/store';
 import { AuthWrapper } from '@/components/AuthWrapper';
+import { ConfirmHost, Toaster } from '@/components/Feedback';
+import { LimitHost } from '@/components/LimitHost';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -11,8 +13,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'FieldMetrik',
-  description: 'Manage construction employees, site attendance, daily hours, and payments.',
+  title: 'FieldMetrik — Construction attendance & salary app for Sri Lanka',
+  description: 'Daily attendance, daily-wage salary, advances and payslips for Sri Lankan building contractors. Mark your whole gang in seconds, works offline, free during early access.',
   icons: {
     icon: '/fieldmetrik-mark.png',
     shortcut: '/fieldmetrik-mark.png',
@@ -39,6 +41,9 @@ export default function RootLayout({
       <body>
         <AppProvider>
           <AuthWrapper>{children}</AuthWrapper>
+          <Toaster />
+          <ConfirmHost />
+          <LimitHost />
         </AppProvider>
       </body>
     </html>

@@ -3,13 +3,13 @@
 import Link from 'next/link';
 import type { ElementType } from 'react';
 import { useApp } from '@/lib/store';
-import { AlertTriangle, Banknote, Building, CalendarCheck, Clock, FileText, Plus, UserCheck, Wallet } from 'lucide-react';
+import { AlertTriangle, Banknote, Building, CalendarCheck, CheckCircle2, Clock, FileText, HandCoins, Receipt, UserCheck, UserPlus, Wallet } from 'lucide-react';
 import { calculateAttendanceRecordsEarnings, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 
 export default function DashboardPage() {
-  const { employees, attendance, payments, sites } = useApp();
+  const { employees, attendance, payments, sites, materials, materialTransactions } = useApp();
 
   const today = getSriLankaDate();
   const todaysAttendance = attendance.filter((record) => record.date === today);
@@ -29,13 +29,36 @@ export default function DashboardPage() {
   const attendanceCompletion = activeEmployeeRecords.length
     ? Math.round((markedToday / activeEmployeeRecords.length) * 100)
     : 0;
-  const totalEarnings = employees.reduce((acc, employee) => {
-    const records = attendance.filter((record) => record.employeeId === employee.id);
-    return acc + calculateAttendanceRecordsEarnings(employee, records);
-  }, 0);
+  // Per-worker balances, worked out the same way as the Payments page (earned − paid).
+  const workerBalances = employees.map((employee) => {
+    const earned = calculateAttendanceRecordsEarnings(
+      employee,
+      attendance.filter((record) => record.employeeId === employee.id),
+    );
+    const paid = payments
+      .filter((payment) => payment.employeeId === employee.id)
+      .reduce((sum, payment) => sum + payment.amount, 0);
+    return { employee, earned, paid, balance: earned - paid };
+  });
+  const totalEarnings = workerBalances.reduce((sum, item) => sum + item.earned, 0);
+  const totalPaid = workerBalances.reduce((sum, item) => sum + item.paid, 0);
+  const workersOwed = workerBalances
+    .filter((item) => item.balance > 0.5)
+    .sort((a, b) => b.balance - a.balance);
+  const workersPaidAhead = workerBalances
+    .filter((item) => item.balance < -0.5)
+    .sort((a, b) => a.balance - b.balance);
+  // Money you still owe workers — overpaid workers no longer cancel this out.
+  const youOwe = workersOwed.reduce((sum, item) => sum + item.balance, 0);
+  // Paid out ahead of work done (e.g. advances not yet worked off).
+  const paidAhead = workersPaidAhead.reduce((sum, item) => sum - item.balance, 0);
 
-  const totalPaid = payments.reduce((acc, curr) => acc + curr.amount, 0);
-  const balanceDue = Math.max(0, totalEarnings - totalPaid);
+  const lowStockMaterials = materials.filter((material) => {
+    const onHand = materialTransactions
+      .filter((transaction) => transaction.materialId === material.id)
+      .reduce((sum, transaction) => sum + transaction.quantity, 0);
+    return onHand <= material.reorderPoint;
+  });
   const activeSiteRecords = sites.filter((site) => (site.status || 'active') === 'active');
   const onHoldSites = sites.filter((site) => site.status === 'on-hold').length;
   const activeSites = activeSiteRecords.length;
@@ -47,28 +70,85 @@ export default function DashboardPage() {
 
     return { site, workers, hours };
   });
-  const needsAttention = [
-    {
-      label: 'Unmarked attendance',
+  const sitesWithoutAttendance = markedToday > 0
+    ? activeSiteRecords.filter((site) => !todaysAttendance.some((record) => record.site === site.id))
+    : [];
+
+  type AttentionItem = { key: string; label: string; detail: string; value: string | number; href: string; tone: 'warning' | 'danger' | 'info' };
+  const needsAttention: AttentionItem[] = [];
+
+  if (notMarkedToday > 0) {
+    needsAttention.push({
+      key: 'unmarked',
+      label: 'Attendance not marked',
+      detail: `${markedToday} of ${activeEmployees} active workers marked today`,
       value: notMarkedToday,
-      detail: `${markedToday} of ${activeEmployees} active workers marked`,
       href: '/attendance',
-      tone: notMarkedToday > 0 ? 'warning' : 'success',
-    },
-    {
+      tone: 'warning',
+    });
+  }
+  if (absentToday > 0) {
+    needsAttention.push({
+      key: 'absent',
       label: 'Absent today',
-      value: absentToday,
       detail: `${halfDayToday} half-day records`,
+      value: absentToday,
       href: '/attendance',
-      tone: absentToday > 0 ? 'danger' : 'success',
-    },
-    {
-      label: 'Balance due',
-      value: formatCurrency(balanceDue),
-      detail: `${formatCurrency(totalPaid)} paid so far`,
+      tone: 'danger',
+    });
+  }
+  workersOwed.slice(0, 3).forEach((item) => {
+    needsAttention.push({
+      key: `owed-${item.employee.id}`,
+      label: `You owe ${item.employee.name}`,
+      detail: `Earned ${formatCurrency(item.earned)} · paid ${formatCurrency(item.paid)}`,
+      value: formatCurrency(item.balance),
       href: '/salary',
-      tone: balanceDue > 0 ? 'danger' : 'success',
-    },
+      tone: 'danger',
+    });
+  });
+  if (workersPaidAhead.length > 0) {
+    const names = workersPaidAhead.slice(0, 2).map((item) => item.employee.name).join(', ');
+    const more = workersPaidAhead.length > 2 ? ` +${workersPaidAhead.length - 2} more` : '';
+    needsAttention.push({
+      key: 'paid-ahead',
+      label: `${workersPaidAhead.length} worker${workersPaidAhead.length === 1 ? '' : 's'} paid ahead of work`,
+      detail: `${names}${more} — advances not yet worked off`,
+      value: formatCurrency(paidAhead),
+      href: '/salary',
+      tone: 'info',
+    });
+  }
+  if (lowStockMaterials.length > 0) {
+    const names = lowStockMaterials.slice(0, 2).map((material) => material.name).join(', ');
+    const more = lowStockMaterials.length > 2 ? ` +${lowStockMaterials.length - 2} more` : '';
+    needsAttention.push({
+      key: 'low-stock',
+      label: 'Materials at or below reorder level',
+      detail: `${names}${more}`,
+      value: lowStockMaterials.length,
+      href: '/materials',
+      tone: 'warning',
+    });
+  }
+  if (sitesWithoutAttendance.length > 0) {
+    const names = sitesWithoutAttendance.slice(0, 2).map((site) => site.name).join(', ');
+    const more = sitesWithoutAttendance.length > 2 ? ` +${sitesWithoutAttendance.length - 2} more` : '';
+    needsAttention.push({
+      key: 'quiet-sites',
+      label: 'Active sites with no attendance today',
+      detail: `${names}${more}`,
+      value: sitesWithoutAttendance.length,
+      href: '/attendance',
+      tone: 'info',
+    });
+  }
+
+  const quickActions = [
+    { href: '/attendance', label: 'Mark attendance', icon: CalendarCheck, primary: true },
+    { href: '/salary', label: 'Pay worker', icon: HandCoins },
+    { href: '/expenses', label: 'Add expense', icon: Receipt },
+    { href: '/employees', label: 'Add worker', icon: UserPlus },
   ];
 
   return (
@@ -79,17 +159,16 @@ export default function DashboardPage() {
           <h1 className="page-title">Workforce overview</h1>
           <p className="page-subtitle">Track attendance completion, active sites, and payment exposure for {formatDisplayDate(today)}.</p>
         </div>
-        <div className="toolbar dashboard-actions">
-          <Link href="/employees" className="btn btn-outline">
-            <Plus size={18} />
-            Employee
-          </Link>
-          <Link href="/attendance" className="btn btn-primary">
-            <CalendarCheck size={18} />
-            Mark Attendance
-          </Link>
-        </div>
       </header>
+
+      <nav className="dashboard-quick-actions mb-6" aria-label="Quick actions">
+        {quickActions.map(({ href, label, icon: Icon, primary }) => (
+          <Link key={label} href={href} className={`dashboard-quick-action ${primary ? 'primary' : ''}`}>
+            <Icon size={22} />
+            <span>{label}</span>
+          </Link>
+        ))}
+      </nav>
 
       <section className="dashboard-priority-panel mb-6">
         <div>
@@ -100,26 +179,9 @@ export default function DashboardPage() {
         <div className="dashboard-progress-track" aria-hidden="true">
           <div className="dashboard-progress-fill" style={{ width: `${attendanceCompletion}%` }} />
         </div>
-        <div className="dashboard-priority-actions">
-          <Link href="/attendance" className="btn btn-primary">
-            <CalendarCheck size={17} />
-            Continue Attendance
-          </Link>
-          <Link href="/reports" className="btn btn-outline">
-            <FileText size={17} />
-            Build Report
-          </Link>
-        </div>
       </section>
 
       <section className="metric-grid dashboard-metric-grid mb-6">
-        <MetricCard
-          title="Not Marked"
-          value={notMarkedToday}
-          note={`${markedToday} marked today`}
-          icon={AlertTriangle}
-          tone={notMarkedToday > 0 ? 'warning' : 'success'}
-        />
         <MetricCard
           title="Present Today"
           value={presentToday}
@@ -135,11 +197,18 @@ export default function DashboardPage() {
           tone="info"
         />
         <MetricCard
-          title="Balance Due"
-          value={formatCurrency(balanceDue)}
-          note={`${formatCurrency(totalPaid)} paid across all records`}
+          title="You Owe"
+          value={formatCurrency(youOwe)}
+          note={`${workersOwed.length} worker${workersOwed.length === 1 ? '' : 's'} with a balance`}
           icon={Banknote}
-          tone="danger"
+          tone={youOwe > 0 ? 'danger' : 'success'}
+        />
+        <MetricCard
+          title="Paid Ahead"
+          value={formatCurrency(paidAhead)}
+          note={`${workersPaidAhead.length} worker${workersPaidAhead.length === 1 ? '' : 's'} with advances not worked off`}
+          icon={Wallet}
+          tone="info"
         />
       </section>
 
@@ -191,10 +260,6 @@ export default function DashboardPage() {
             )}
             <div className="divider" />
             <div className="toolbar">
-              <Link href="/attendance" className="btn btn-primary">
-                <CalendarCheck size={17} />
-                Continue Attendance
-              </Link>
               <Link href="/reports" className="btn btn-outline">
                 <FileText size={17} />
                 Build Report
@@ -215,8 +280,17 @@ export default function DashboardPage() {
           </div>
 
           <div className="dashboard-attention-list">
+            {needsAttention.length === 0 && (
+              <div className="dashboard-attention-row success">
+                <div>
+                  <span>All clear</span>
+                  <strong>Attendance marked, no balances owed, stock above reorder levels</strong>
+                </div>
+                <CheckCircle2 size={22} />
+              </div>
+            )}
             {needsAttention.map((item) => (
-              <Link href={item.href} className={`dashboard-attention-row ${item.tone}`} key={item.label}>
+              <Link href={item.href} className={`dashboard-attention-row ${item.tone}`} key={item.key}>
                 <div>
                   <span>{item.label}</span>
                   <strong>{item.detail}</strong>
@@ -233,6 +307,10 @@ export default function DashboardPage() {
               <div className="detail-row">
                 <span>Total paid</span>
                 <strong>{formatCurrency(totalPaid)}</strong>
+              </div>
+              <div className="detail-row">
+                <span>You owe now</span>
+                <strong>{formatCurrency(youOwe)}</strong>
               </div>
               <Link href="/salary" className="btn btn-outline">
                 <Wallet size={17} />
