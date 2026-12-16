@@ -110,9 +110,15 @@ textarea,
   transition-timing-function: ease;
 }
 
+/* Dark ring (≈17:1 on white, ≈8:1 on amber) so focus stays visible on every light surface. */
 :focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-dark);
   outline-offset: 2px;
+}
+
+/* Dark bars (phone tab bar) need a light ring instead. */
+.bottom-tabbar-wrap :focus-visible {
+  outline-color: #fbbf24;
 }
 
 ::-webkit-scrollbar {
@@ -1168,12 +1174,18 @@ textarea,
   text-transform: uppercase;
 }
 
+.metric-card > div:first-child {
+  min-width: 0;
+}
+
 .metric-value {
   margin-top: 12px;
   color: var(--color-dark);
   font-size: 2rem;
   font-weight: 850;
-  line-height: 1;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .metric-note {
@@ -4345,12 +4357,16 @@ body {
   background: #f59e0b;
 }
 
-.page-kicker,
-.attendance-page .page-kicker,
 .marketing-section-header span,
 .pricing-panel span,
 .about-strip span {
   color: #d97706;
+}
+
+/* App page kickers are small text, so they need 4.5:1: #b45309 is ≈5:1 on the app background. */
+.page-kicker,
+.attendance-page .page-kicker {
+  color: #b45309;
 }
 
 .page-title,
@@ -5203,11 +5219,13 @@ canvas {
   box-shadow: var(--shadow-sm);
 }
 
-.dashboard-priority-panel h2 {
+.dashboard-priority-panel h2:not(.page-kicker),
+.dashboard-priority-panel .dashboard-priority-value {
   color: var(--color-dark);
   font-size: clamp(1.8rem, 3vw, 2.45rem);
   font-weight: 900;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .dashboard-priority-panel p {
@@ -5215,6 +5233,10 @@ canvas {
   color: var(--color-text-muted);
   font-size: 0.92rem;
   font-weight: 650;
+}
+
+.dashboard-priority-panel .dashboard-priority-value {
+  margin-top: 0;
 }
 
 .dashboard-progress-track {
@@ -5299,10 +5321,11 @@ canvas {
   line-height: 1.2;
 }
 
+/* #475569 keeps small text above 4.5:1 on the tinted row backgrounds. */
 .dashboard-site-row span,
 .dashboard-attention-row span,
 .dashboard-empty-note {
-  color: var(--color-text-muted);
+  color: #475569;
   font-size: 0.78rem;
   font-weight: 650;
 }
@@ -5312,9 +5335,22 @@ canvas {
   overflow-wrap: anywhere;
 }
 
+.dashboard-site-row > div:last-child,
+.dashboard-attention-row > strong {
+  font-variant-numeric: tabular-nums;
+}
+
 .dashboard-attention-row > strong {
   flex: 0 0 auto;
   font-size: 1.3rem;
+}
+
+.dashboard-attention-items {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .dashboard-attention-row.warning {
@@ -5377,14 +5413,20 @@ canvas {
   transform: translateY(-1px);
 }
 
+/* Dark text on amber: ≈8.4:1 (white on amber was 2.1:1). */
 .dashboard-quick-action.primary {
   border-color: var(--color-accent);
   background: var(--color-accent);
-  color: #fff;
+  color: var(--color-dark);
 }
 
 .dashboard-quick-action.primary svg {
-  color: #fff;
+  color: var(--color-dark);
+}
+
+.dashboard-page .btn-primary,
+.dashboard-page .btn-primary:hover {
+  color: var(--color-dark);
 }
 
 .dashboard-quick-action.primary:hover {
@@ -5453,9 +5495,19 @@ canvas {
     grid-template-columns: 1fr !important;
   }
 
-  .dashboard-site-row,
-  .dashboard-attention-row {
+  .dashboard-site-row {
     align-items: flex-start;
+  }
+
+  /* Put the amount on its own line so it doesn't squeeze the detail text. */
+  .dashboard-attention-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .dashboard-attention-row > strong {
+    font-size: 1.15rem;
   }
 }
 

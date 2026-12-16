@@ -228,10 +228,10 @@ export default function DashboardPage() {
       </nav>
 
       {hasActiveWorkers ? (
-        <section className="dashboard-priority-panel mb-6">
+        <section className="dashboard-priority-panel mb-6" aria-labelledby="dashboard-attendance-heading">
           <div>
-            <div className="page-kicker">Attendance completion</div>
-            <h2>{attendanceCompletion}% marked</h2>
+            <h2 id="dashboard-attendance-heading" className="page-kicker">Attendance today</h2>
+            <p className="dashboard-priority-value">{attendanceCompletion}% marked</p>
             <p>{markedToday} of {activeEmployees} active workers marked today</p>
           </div>
           <div className="dashboard-progress-track" aria-hidden="true">
@@ -379,18 +379,25 @@ export default function DashboardPage() {
                   <span>All clear</span>
                   <strong>Attendance marked, no balances owed, stock above reorder levels</strong>
                 </div>
-                <CheckCircle2 size={22} />
+                <CheckCircle2 size={22} aria-hidden="true" />
               </div>
             )}
-            {needsAttention.map((item) => (
-              <Link href={item.href} className={`dashboard-attention-row ${item.tone}`} key={item.key}>
-                <div>
-                  <span>{item.label}</span>
-                  <strong>{item.detail}</strong>
-                </div>
-                <strong>{item.value}</strong>
-              </Link>
-            ))}
+            {needsAttention.length > 0 && (
+              // role="list" keeps list semantics in Safari, which drops them when list-style is none.
+              <ul className="dashboard-attention-items" role="list" aria-label="Follow-ups for today">
+                {needsAttention.map((item) => (
+                  <li key={item.key}>
+                    <Link href={item.href} className={`dashboard-attention-row ${item.tone}`}>
+                      <div>
+                        <span>{item.label}</span>
+                        <strong>{item.detail}</strong>
+                      </div>
+                      <strong>{item.value}</strong>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="divider" />
             <div className="list-stack">
               <div className="detail-row">
