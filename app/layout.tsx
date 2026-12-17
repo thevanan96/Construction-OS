@@ -14,7 +14,7 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: 'FieldMetrik — Construction attendance & salary app for Sri Lanka',
-  description: 'Daily attendance, daily-wage salary, advances and payslips for Sri Lankan building contractors. Mark your whole gang in seconds, works offline, free during early access.',
+  description: 'Daily attendance, daily-wage salary, advances and payslips for Sri Lankan building contractors. Mark your whole gang in seconds, works offline, free plan for one site.',
   icons: {
     icon: '/fieldmetrik-mark.png',
     shortcut: '/fieldmetrik-mark.png',

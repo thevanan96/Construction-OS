@@ -25,17 +25,14 @@ import {
 
 const WHATSAPP_URL = 'https://wa.me/94756999010';
 
+// Plan-dependent items name their plan, so nothing here promises more than Free includes.
 const trustItems = [
-  'Free plan, no time limit',
+  'Free plan: 1 site, 10 workers, attendance',
   'Works offline on site',
   'Workers don’t need smartphones',
-  'Daily wages in Rs.',
-  'Overtime & half-days calculated',
-  'Advances tracked per worker',
-  'PDF payslips',
-  'CSV exports for Excel',
-  'Unlimited sites & workers',
   'Add to your phone’s home screen',
+  'Wages, advances and payslips on Pro',
+  'CSV exports on Business',
 ];
 
 const productCards = [
@@ -112,7 +109,7 @@ const faqItems = [
   },
   {
     question: 'How much does it cost?',
-    answer: 'The Free plan is free forever for one site and up to 10 workers (attendance). Pro is 50 USD a month for up to 5 sites and 100 workers with wages, payments, expenses and reports. Business is 120 USD a month with unlimited sites and workers. Yearly billing gets two months free. Your records stay yours on every plan.',
+    answer: `Free has no time limit and covers one site, up to 10 workers and attendance. Pro will be USD ${PLANS.pro.priceMonthlyUsd} a month for up to 5 sites and 100 workers, with wages, payments, payslips, expenses and reports. Business will be USD ${PLANS.business.priceMonthlyUsd} a month with unlimited sites and workers and CSV exports. These are launch prices: paid plans aren't on sale yet, so nobody is charged today. Ask us on WhatsApp about our free 4-week pilot.`,
   },
   {
     question: 'Do my workers need smartphones?',
@@ -132,11 +129,11 @@ const faqItems = [
   },
   {
     question: 'Can I get my data out?',
-    answer: 'Yes. You can download payslips as PDF and export reports to CSV (opens in Excel) at any time.',
+    answer: 'Payslips download as PDF on Pro and Business. Exporting reports, payroll and expenses to CSV (opens in Excel) is on Business. If you change plans, your records are kept and stay visible.',
   },
   {
     question: 'Is our data kept private?',
-    answer: 'Yes. Each company workspace is isolated at the database level, so only your account can read or write your crew, attendance and payment data.',
+    answer: 'Yes. Only your account can see or change your workers, attendance and payments. We don’t sell your data or use it for advertising, and you can delete records or your whole account from Settings.',
   },
   {
     question: 'Which languages are supported?',
@@ -341,7 +338,7 @@ export default function LandingPage() {
         <div className="marketing-section-header">
           <span>Pricing</span>
           <h2>Start free. Upgrade when your sites grow.</h2>
-          <p>Free forever for one site. Pro and Business add wages, expenses, reports and more sites. Prices in USD, yearly billing gets two months free. Running a pilot with us? You get every Pro feature free for 4 weeks.</p>
+          <p>Free has no time limit for one site and attendance. Pro and Business add wages, expenses, reports and more sites. Paid plans aren&apos;t on sale yet: these are their launch prices, and nobody is charged today. Ask us on WhatsApp about our free 4-week pilot.</p>
           <div className="pricing-secondary-actions">
             <Link href="/pricing" className="btn btn-dark btn-large">Compare plans</Link>
             <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
@@ -357,14 +354,33 @@ export default function LandingPage() {
                 <BadgeCheck size={22} />
                 <span>{PLANS[id].name}</span>
               </div>
-              <div className="pricing-amount">
-                <strong>{PLANS[id].priceMonthlyUsd} USD</strong>
-                <span>{id === 'free' ? 'forever' : '/ month'}</span>
-              </div>
+              {id === 'free' ? (
+                <div className="pricing-amount">
+                  <strong>USD 0</strong>
+                  <span>/ month</span>
+                </div>
+              ) : (
+                <div className="pricing-amount">
+                  <span className="pricing-launch-label">Launch price</span>
+                  <strong>USD {PLANS[id].priceMonthlyUsd}</strong>
+                  <span>/ month</span>
+                </div>
+              )}
               <PlanFeatureList plan={id} />
-              <Link href={id === 'free' ? '/signup' : '/pricing'} className={`btn ${id === 'pro' ? 'btn-primary' : 'btn-outline'} btn-large btn-block`}>
-                {id === 'free' ? 'Start free' : `See ${PLANS[id].name}`}
-              </Link>
+              {id === 'free' ? (
+                <Link href="/signup" className="btn btn-outline btn-large btn-block">Start free</Link>
+              ) : (
+                <a
+                  href={WHATSAPP_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Ask about ${PLANS[id].name} on WhatsApp`}
+                  className={`btn ${id === 'pro' ? 'btn-primary' : 'btn-outline'} btn-large btn-block`}
+                >
+                  <MessageCircle size={18} aria-hidden="true" />
+                  Ask on WhatsApp
+                </a>
+              )}
             </div>
           ))}
         </div>

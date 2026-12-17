@@ -3798,6 +3798,20 @@ tbody tr:hover td {
   text-transform: none;
 }
 
+/* Wraps so "Launch price" sits on its own line above the amount. */
+.pricing-amount:has(.pricing-launch-label) {
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 4px;
+}
+
+.pricing-panel .pricing-amount .pricing-launch-label {
+  flex-basis: 100%;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
 .pricing-secondary-actions {
   margin-top: 20px;
 }
@@ -7518,6 +7532,20 @@ a.dashboard-attention-row:hover {
 
 .plan-grid-landing {
   flex: 1;
+}
+
+/* Landing pricing: heading on top, cards across the full width, so prices fit on one line. */
+.marketing-section.pricing-panel {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.marketing-section.pricing-panel .marketing-section-header p {
+  max-width: 68ch;
+}
+
+.pricing-panel .pricing-amount strong {
+  white-space: nowrap;
 }
 
 /* Public pricing + legal */
