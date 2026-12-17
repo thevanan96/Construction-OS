@@ -7902,3 +7902,655 @@ a.dashboard-attention-row:hover {
   letter-spacing: normal;
   text-transform: none;
 }
+
+/* ------------------------------------------------------------------
+   Landing page: real app screens on a phone (demo data), daily steps,
+   closing band and compact footer (landing critique F8–F29).
+   ------------------------------------------------------------------ */
+
+/* F26: the decorative circles stay inside the page instead of adding empty scroll. */
+.marketing-home {
+  overflow: clip;
+}
+
+.marketing-hero.landing-hero {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 48px;
+}
+
+.landing-hero .marketing-copy h1 {
+  margin-top: 0;
+}
+
+.phone-shot {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.phone-frame {
+  width: 100%;
+  overflow: hidden;
+  border: 9px solid var(--color-dark);
+  border-radius: 34px;
+  background: var(--color-dark);
+  box-shadow: 0 28px 60px rgba(15, 23, 42, 0.2);
+}
+
+.phone-frame {
+  border-radius: 34px;
+}
+
+.phone-frame > :first-child {
+  border-radius: 25px 25px 0 0;
+}
+
+.phone-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0 0 25px 25px;
+}
+
+/* A phone browser's address bar: shows this is a website, not an app-store app. */
+.phone-browser-bar {
+  display: flex;
+  background: #e2e8f0;
+  padding: 7px 10px;
+}
+
+.phone-browser-bar .browser-address {
+  height: 22px;
+}
+
+/* Desktop browser window for the hero. */
+.browser-shot {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  justify-items: center;
+}
+
+.browser-frame {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 28px 60px rgba(15, 23, 42, 0.18);
+}
+
+.browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 1px solid #cbd5e1;
+  background: #e2e8f0;
+  padding: 9px 12px;
+}
+
+.browser-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.browser-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.browser-address {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  height: 24px;
+  border-radius: 999px;
+  background: #fff;
+  padding: 0 10px;
+  color: #475569;
+}
+
+.browser-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.browser-shot figcaption {
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.phone-shot figcaption {
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.marketing-section-header > p {
+  margin-top: 12px;
+  color: #475569;
+  font-size: 1.02rem;
+  line-height: 1.65;
+}
+
+/* Daily steps: a real sequence, so the numbers carry meaning. */
+.landing-step-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px;
+  margin: 36px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing-step {
+  display: grid;
+  align-content: start;
+  gap: 22px;
+}
+
+.landing-step-phone {
+  width: 100%;
+  max-width: 236px;
+  justify-self: center;
+}
+
+.landing-step-copy {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.landing-step-number {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-dark);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 900;
+}
+
+.landing-step-copy h3 {
+  color: var(--color-dark);
+  font-size: 1.2rem;
+  font-weight: 900;
+  line-height: 1.25;
+}
+
+.landing-step-copy p {
+  color: #475569;
+  font-size: 0.96rem;
+  line-height: 1.6;
+}
+
+.landing-step-copy .landing-step-plan {
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: #fff;
+  padding: 2px 10px;
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.landing-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin: 48px 0 0;
+  border-top: 1px solid var(--color-border);
+  padding: 28px 0 0;
+  list-style: none;
+}
+
+.landing-facts li {
+  display: grid;
+  gap: 6px;
+}
+
+.landing-facts strong {
+  color: var(--color-dark);
+  font-size: 1rem;
+  font-weight: 900;
+}
+
+.landing-facts span {
+  color: #475569;
+  font-size: 0.94rem;
+  line-height: 1.6;
+}
+
+/* Pricing card names are headings now, without the badge icon. */
+h3.pricing-card-heading {
+  margin: 0;
+  color: var(--color-dark);
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+
+/* F18: closing band with the two actions, on the brand navy. */
+.landing-closing {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  width: min(100%, 1180px);
+  margin: 56px auto 0;
+  border-radius: 18px;
+  background: var(--color-dark);
+  padding: 48px;
+  color: #fff;
+}
+
+.landing-closing h2 {
+  color: #fff;
+  font-size: clamp(1.8rem, 3.4vw, 2.6rem);
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.landing-closing p {
+  max-width: 56ch;
+  color: #cbd5e1;
+  font-size: 1.02rem;
+  line-height: 1.65;
+}
+
+.landing-closing .hero-actions {
+  margin-top: 10px;
+}
+
+.landing-closing :focus-visible {
+  outline-color: #fbbf24;
+}
+
+.btn-on-dark {
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: transparent;
+  color: #fff;
+}
+
+.btn-on-dark:hover {
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+/* Footer: JTK LABS as a credit, with the two contact details. */
+.site-footer-about {
+  display: grid;
+  gap: 6px;
+}
+
+.site-footer-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.site-footer-about a {
+  color: var(--color-dark);
+  font-weight: 700;
+}
+
+@media (max-width: 980px) {
+  .landing-step-list {
+    gap: 24px;
+  }
+}
+
+@media (max-width: 860px) {
+  .marketing-hero.landing-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+
+  /* Phones: each step is a small screen beside its text, so three steps stay short. */
+  .landing-step-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .landing-step {
+    grid-template-columns: minmax(0, 132px) minmax(0, 1fr);
+    align-items: start;
+    gap: 18px;
+  }
+
+  .landing-step-phone {
+    max-width: 132px;
+  }
+
+  .landing-step-phone .phone-frame {
+    border-width: 5px;
+    border-radius: 20px;
+  }
+
+  .landing-step-phone .phone-frame > :first-child {
+    border-radius: 15px 15px 0 0;
+  }
+
+  .landing-step-phone .phone-frame img {
+    border-radius: 0 0 15px 15px;
+  }
+
+  .landing-step-phone .phone-browser-bar {
+    padding: 4px 6px;
+  }
+
+  .landing-step-phone .browser-address {
+    height: 16px;
+    padding: 0 6px;
+  }
+
+  .browser-bar {
+    gap: 10px;
+    padding: 6px 9px;
+  }
+
+  .browser-dots i {
+    width: 7px;
+    height: 7px;
+  }
+
+  .browser-address {
+    height: 18px;
+  }
+
+  .landing-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+
+@media (max-width: 640px) {
+  .landing-closing {
+    margin-top: 40px;
+    border-radius: 14px;
+    padding: 32px 22px;
+  }
+
+  .landing-closing .hero-actions {
+    width: 100%;
+  }
+
+  .site-footer-contact a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Landing layout pass: one rhythm for every section, centred hero,
+   full-width header, display face for headings, one gentle reveal.
+   Scoped to .marketing-home so the app and other public pages keep their look.
+   ------------------------------------------------------------------ */
+
+.auth-landing.marketing-home {
+  --page-gutter: clamp(16px, 4vw, 32px);
+  --section-space: clamp(56px, 7vw, 88px);
+  background: #f8fafc;
+  padding: 0 0 32px;
+}
+
+.auth-landing.marketing-home::before,
+.auth-landing.marketing-home::after {
+  display: none;
+}
+
+.marketing-home > main {
+  padding-inline: var(--page-gutter);
+}
+
+.marketing-home > .site-footer {
+  width: min(calc(100% - 2 * var(--page-gutter)), 1180px);
+}
+
+/* Headings: Plus Jakarta Sans; body text stays Inter. */
+.marketing-home h1,
+.marketing-home h2,
+.marketing-home h3,
+.marketing-home .typed-headline {
+  font-family: var(--font-display), var(--font-sans);
+  font-weight: 800;
+}
+
+.marketing-home h2 {
+  color: var(--color-dark);
+  font-size: clamp(1.9rem, 3.6vw, 2.9rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+.marketing-home h3 {
+  letter-spacing: -0.01em;
+}
+
+/* Header: full width on the home page, with the current section underlined. */
+.marketing-home .public-header.auth-topbar {
+  top: 0;
+  width: 100%;
+  max-width: none;
+  min-height: 68px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 0 max(var(--page-gutter, 16px), calc((100% - 1180px) / 2));
+  box-shadow: none;
+}
+
+.marketing-home .public-nav-desktop {
+  gap: 26px;
+}
+
+.marketing-home .public-nav-desktop a:not(.auth-nav-cta) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #475569;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.marketing-home .public-nav-desktop a:not(.auth-nav-cta)::after {
+  position: absolute;
+  right: 0;
+  bottom: 6px;
+  left: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  content: "";
+  transform: scaleX(0);
+  transition: transform 180ms ease-out;
+}
+
+.marketing-home .public-nav-desktop a[aria-current]:not(.auth-nav-cta) {
+  color: var(--color-dark);
+}
+
+.marketing-home .public-nav-desktop a[aria-current]:not(.auth-nav-cta)::after {
+  transform: scaleX(1);
+}
+
+/* Hero: short, centred, with the dashboard large underneath. */
+.marketing-hero.landing-hero {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: clamp(40px, 6vw, 64px);
+  padding: clamp(56px, 8vw, 96px) 0 clamp(48px, 6vw, 72px);
+  text-align: center;
+}
+
+.landing-hero .marketing-copy {
+  display: grid;
+  justify-items: center;
+  max-width: 880px;
+}
+
+.landing-hero .marketing-copy h1 {
+  font-size: clamp(2.5rem, 6vw, 4.6rem);
+  line-height: 1.04;
+}
+
+.landing-hero .marketing-copy p {
+  max-width: 58ch;
+  margin: 24px auto 0;
+  font-size: clamp(1.02rem, 1.4vw, 1.15rem);
+}
+
+.landing-hero .hero-actions {
+  justify-content: center;
+  margin-top: 32px;
+}
+
+.landing-hero-browser {
+  width: 100%;
+  max-width: 1040px;
+}
+
+/* Sections: same spacing and width everywhere, no boxes around single sections. */
+.marketing-home .marketing-section {
+  border-top: 0;
+  padding: var(--section-space) 0;
+  scroll-margin-top: 72px;
+}
+
+.marketing-home .marketing-section-header {
+  max-width: 720px;
+}
+
+.marketing-home .marketing-section-header > p {
+  margin-top: 16px;
+  font-size: 1.05rem;
+}
+
+.marketing-home .trust-band {
+  margin: 0;
+}
+
+/* Full-width white bands behind alternating sections. */
+.marketing-home .paper-vs-app,
+.marketing-home .landing-faq-section {
+  background: #fff;
+  box-shadow: 0 0 0 100vmax #fff;
+  clip-path: inset(0 -100vmax);
+}
+
+.marketing-home .marketing-section.pricing-panel {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: var(--section-space) 0;
+  box-shadow: none;
+}
+
+.marketing-home .landing-closing h2 {
+  color: #fff;
+}
+
+/* The caret takes no width, so it never wraps onto a line of its own. */
+.marketing-home .typed-caret {
+  margin-right: -0.13em;
+}
+
+/* Gradient text is painted only inside its box; give descenders (p, y, g) room so they aren't cut off. */
+.typed-headline-typed,
+.typed-headline-ghost {
+  padding-bottom: 0.14em;
+}
+
+.marketing-home .paper-vs-app-grid,
+.marketing-home .plan-grid-landing,
+.marketing-home .landing-step-list {
+  margin-top: 48px;
+}
+
+/* FAQ: heading on the left, questions on the right. */
+.marketing-home .landing-faq-section {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: 56px;
+}
+
+.marketing-home .landing-faq-section .marketing-section-header {
+  position: sticky;
+  top: 100px;
+}
+
+.marketing-home .landing-faq-section .marketing-section-header a {
+  color: #b45309;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.marketing-home .landing-faq {
+  max-width: none;
+  margin-top: 0;
+}
+
+.marketing-home .landing-closing {
+  margin-top: var(--section-space);
+}
+
+/* One gentle reveal as each block scrolls in (browsers without scroll timelines just show it). */
+@keyframes landing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .marketing-home .marketing-section-header,
+    .marketing-home .landing-step,
+    .marketing-home .landing-facts,
+    .marketing-home .paper-vs-app-grid,
+    .marketing-home .plan-grid-landing,
+    .marketing-home .landing-faq,
+    .marketing-home .landing-closing {
+      animation: landing-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 40%;
+    }
+  }
+}
+
+@media (max-width: 860px) {
+  .marketing-home .landing-faq-section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .marketing-home .landing-faq-section .marketing-section-header {
+    position: static;
+  }
+}
+
+@media (max-width: 700px) {
+  .marketing-home .public-header.auth-topbar {
+    min-height: 60px;
+    padding: 8px var(--page-gutter);
+  }
+}

@@ -7,22 +7,7 @@ import { PLAN_ORDER, PLANS } from '@/lib/plans';
 import { LandingFaq } from '@/components/LandingFaq';
 import { TypedHeadline } from '@/components/TypedHeadline';
 import { TrustMarquee } from '@/components/TrustMarquee';
-import {
-  BadgeCheck,
-  CalendarCheck,
-  Check,
-  ClipboardList,
-  ExternalLink,
-  HardHat,
-  Linkedin,
-  Mail,
-  MessageCircle,
-  Phone,
-  Users,
-  Wallet,
-  WifiOff,
-  X,
-} from 'lucide-react';
+import { Check, Lock, MessageCircle, X } from 'lucide-react';
 
 const WHATSAPP_URL = 'https://wa.me/94756999010';
 
@@ -36,52 +21,35 @@ const trustItems = [
   'CSV exports on Business',
 ];
 
-const productCards = [
+/** The day in order: each step shows the real app screen (captured with demo data only). */
+const dailySteps = [
   {
-    icon: Users,
-    title: 'Crew directory',
-    text: 'Each worker’s roles and daily rates — a mason who also works as a helper gets the right rate for each day.',
+    title: 'Mark the day',
+    text: 'Tap present, half day or absent for each worker, or mark the whole gang present at once. Hours and site are saved with each day.',
+    image: '/landing/app-attendance.jpg',
+    alt: 'FieldMetrik Attendance screen on a phone: Quick Mark with 5 of 8 workers marked (demo data)',
+    plan: null,
   },
   {
-    icon: CalendarCheck,
-    title: 'Fast attendance',
-    text: 'Mark the whole gang present, absent or half-day in seconds, with hours and site for each day.',
+    title: 'See who you owe',
+    text: 'Each worker’s earned, paid and balance due updates as you mark attendance and record salary or advances. Biggest balances come first.',
+    image: '/landing/app-balances.jpg',
+    alt: 'FieldMetrik Payments screen on a phone: a worker with Rs. 35,000 balance due, Rs. 45,000 earned and Rs. 10,000 paid (demo data)',
+    plan: 'On Pro',
   },
   {
-    icon: Wallet,
-    title: 'Payment clarity',
-    text: 'Earned, paid and balance for every worker — overtime and advances included, no calculator needed.',
+    title: 'Pay and hand over a payslip',
+    text: 'Record the payment, then print or download a PDF payslip with the days, hours and totals to show the worker.',
+    image: '/landing/app-payslip.jpg',
+    alt: 'FieldMetrik payslip on a phone: 110.5 hours, Rs. 63,000 earned, Rs. 30,000 paid, Rs. 33,000 balance due (demo data)',
+    plan: 'On Pro',
   },
 ];
 
-const workflowSteps = [
-  'Set up crews, roles, rates, and active sites',
-  'Mark daily attendance from the Quick Mark workflow',
-  'Review balances and record salary or advance payments',
-  'Use reports to understand site labor cost',
-];
-
-const benefits = [
-  {
-    icon: Wallet,
-    title: 'Always know who you owe',
-    text: 'Every worker’s balance updates as you mark attendance and record salary or advance payments.',
-  },
-  {
-    icon: HardHat,
-    title: 'Made for daily wages',
-    text: 'Daily rates, half-days, overtime from hours, rate increases and split days across sites.',
-  },
-  {
-    icon: WifiOff,
-    title: 'Works with weak signal',
-    text: 'Attendance and payments are saved on the phone and sync when the connection comes back.',
-  },
-  {
-    icon: Users,
-    title: 'One phone for the site',
-    text: 'The owner or supervisor marks everyone. Workers don’t need an app, a login or a smartphone.',
-  },
+const siteFacts = [
+  { title: 'Works with weak signal', text: 'Attendance and payments are saved on the phone and sync when the connection comes back.' },
+  { title: 'One phone for the site', text: 'The owner or supervisor marks everyone. Workers don’t need an app, a login or a smartphone.' },
+  { title: 'Made for daily wages', text: 'Half-days, overtime from hours, rate increases and split days across sites.' },
 ];
 
 const paperVsApp = [
@@ -152,296 +120,201 @@ export default function LandingPage() {
       <a href="#main-content" className="skip-link">Skip to content</a>
       <PublicHeader />
 
-      <main id="main-content" tabIndex={-1} className="marketing-hero">
-        <section className="marketing-copy">
-          <div className="hero-badge">
-            <ClipboardList size={16} />
-            Built for Sri Lankan contractors
+      <main id="main-content" tabIndex={-1} className="landing-main">
+        <section id="top" className="marketing-hero landing-hero">
+          <div className="marketing-copy">
+            <TypedHeadline lead="Mark Every Worker." typed="Pay Every Rupee Right." />
+            <p>
+              The daily attendance &amp; salary book for Sri Lankan construction sites. Mark your gang in
+              seconds and always know what you owe each worker. Runs in the browser on any phone or
+              computer, with nothing to install.
+            </p>
+            <div className="hero-actions">
+              <Link href="/signup" className="btn btn-primary btn-large">Start free</Link>
+              <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
+                <MessageCircle size={18} aria-hidden="true" />
+                Chat on WhatsApp
+              </a>
+            </div>
           </div>
-          <TypedHeadline lead="Mark Every Worker." typed="Pay Every Rupee Right." />
-          <p>
-            FieldMetrik is the daily attendance &amp; salary book for Sri Lankan construction sites.
-            Mark your whole gang in seconds and always know what every worker has earned,
-            what you&apos;ve paid and what you still owe — overtime and advances included.
-          </p>
+          <BrowserShot
+            src="/landing/app-dashboard.jpg"
+            alt="FieldMetrik dashboard in a web browser: 63% of workers marked today, Rs. 157,000 owed to 8 workers, and who needs paying first (demo data)"
+          />
+        </section>
+
+        <section className="trust-band" aria-label="What you get with FieldMetrik">
+          <TrustMarquee items={trustItems} />
+        </section>
+
+        <section id="product" className="marketing-section landing-steps" aria-labelledby="steps-heading">
+          <div className="marketing-section-header">
+            <h2 id="steps-heading">Your Saturday book, done for you.</h2>
+            <p>The same three jobs you do with the attendance book, on the phone you already carry.</p>
+          </div>
+          <ol className="landing-step-list">
+            {dailySteps.map((step, index) => (
+              <li key={step.title} className="landing-step">
+                <PhoneShot src={step.image} alt={step.alt} className="landing-step-phone" sizes="(max-width: 860px) 132px, 236px" />
+                <div className="landing-step-copy">
+                  <span className="landing-step-number" aria-hidden="true">{index + 1}</span>
+                  <h3>{step.title}</h3>
+                  <p>{step.text}</p>
+                  {step.plan && <p className="landing-step-plan">{step.plan}</p>}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <ul className="landing-facts">
+            {siteFacts.map((fact) => (
+              <li key={fact.title}>
+                <strong>{fact.title}</strong>
+                <span>{fact.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="marketing-section paper-vs-app" aria-labelledby="paper-heading">
+          <div className="marketing-section-header">
+            <h2 id="paper-heading">Stop adding up the attendance book every Saturday.</h2>
+          </div>
+          <div className="paper-vs-app-grid">
+            <div className="paper-vs-app-column before">
+              <h3>Paper book &amp; calculator</h3>
+              <ul>
+                {paperVsApp.map((row) => (
+                  <li key={row.paper}>
+                    <X size={16} aria-hidden="true" />
+                    <span>{row.paper}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="paper-vs-app-column after">
+              <h3>With FieldMetrik</h3>
+              <ul>
+                {paperVsApp.map((row) => (
+                  <li key={row.app}>
+                    <Check size={16} aria-hidden="true" />
+                    <span>{row.app}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section id="pricing" className="marketing-section pricing-panel" aria-labelledby="pricing-heading">
+          <div className="marketing-section-header">
+            <h2 id="pricing-heading">Start free. Upgrade when your sites grow.</h2>
+            <p>Free has no time limit for one site and attendance. Pro and Business add wages, expenses, reports and more sites. Paid plans aren&apos;t on sale yet: these are their launch prices, and nobody is charged today. Ask us on WhatsApp about our free 4-week pilot.</p>
+          </div>
+          <div className="plan-grid plan-grid-landing">
+            {PLAN_ORDER.map((id) => (
+              <div key={id} className={`pricing-card plan-card${id === 'pro' ? ' plan-card-suggested' : ''}`}>
+                <h3 className="pricing-card-heading">{PLANS[id].name}</h3>
+                {id === 'free' ? (
+                  <div className="pricing-amount">
+                    <strong>USD 0</strong>
+                    <span>/ month</span>
+                  </div>
+                ) : (
+                  <div className="pricing-amount">
+                    <span className="pricing-launch-label">Launch price</span>
+                    <strong>USD {PLANS[id].priceMonthlyUsd}</strong>
+                    <span>/ month</span>
+                  </div>
+                )}
+                <PlanFeatureList plan={id} />
+                {id === 'free' ? (
+                  <Link href="/signup" className="btn btn-outline btn-large btn-block">Start free</Link>
+                ) : (
+                  <a
+                    href={WHATSAPP_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Ask about ${PLANS[id].name} on WhatsApp`}
+                    className={`btn ${id === 'pro' ? 'btn-primary' : 'btn-outline'} btn-large btn-block`}
+                  >
+                    <MessageCircle size={18} aria-hidden="true" />
+                    Ask on WhatsApp
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="faq" className="marketing-section landing-faq-section" aria-labelledby="faq-heading">
+          <div className="marketing-section-header">
+            <h2 id="faq-heading">Questions contractors ask before switching from the book.</h2>
+            <p>
+              Something else? <a href={WHATSAPP_URL} target="_blank" rel="noreferrer">Ask us on WhatsApp</a>.
+            </p>
+          </div>
+          <LandingFaq items={faqItems} />
+        </section>
+
+        <section className="landing-closing" aria-labelledby="closing-heading">
+          <h2 id="closing-heading">Put the attendance book away.</h2>
+          <p>Start with one site and up to 10 workers for free. Want to ask something first? Message us on WhatsApp.</p>
           <div className="hero-actions">
             <Link href="/signup" className="btn btn-primary btn-large">Start free</Link>
-            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
-              <MessageCircle size={18} />
+            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-on-dark btn-large">
+              <MessageCircle size={18} aria-hidden="true" />
               Chat on WhatsApp
             </a>
           </div>
         </section>
-
-        <section className="site-hero-visual" aria-label="Construction site operations preview">
-          <Image
-            src="/fieldmetrik-hero-site.png"
-            alt="Construction site supervisors reviewing FieldMetrik operations on a tablet"
-            width={1729}
-            height={910}
-            priority
-          />
-          <div className="site-hero-overlay">
-            <div className="preview-topline">
-              <span>Today&apos;s site pulse</span>
-              <strong>Preview</strong>
-            </div>
-            <div className="preview-metrics">
-              <div>
-                <span>Active crew</span>
-                <strong>48</strong>
-              </div>
-              <div>
-                <span>Attendance</span>
-                <strong>91%</strong>
-              </div>
-              <div>
-                <span>Open balance</span>
-                <strong>Rs. 186k</strong>
-              </div>
-            </div>
-            <p className="preview-sample-note">Sample data for illustration</p>
-          </div>
-        </section>
       </main>
-
-      <section className="trust-band" aria-label="What you get with FieldMetrik">
-        <TrustMarquee items={trustItems} />
-      </section>
-
-      <section id="product" className="marketing-section">
-        <div className="marketing-section-header">
-          <span>Product</span>
-          <h2>Everything you used to write in the attendance book — and the maths done for you.</h2>
-        </div>
-        <div className="marketing-card-grid">
-          {productCards.map((item) => {
-            const Icon = item.icon;
-            return (
-              <article key={item.title}>
-                <Icon size={24} />
-                <h3>{item.title}</h3>
-                <p>{item.text}</p>
-              </article>
-            );
-          })}
-        </div>
-        <div className="construction-image-grid">
-          <figure>
-            <Image
-              src="/fieldmetrik-workflow-site.png"
-              alt="Construction crew checking in at a site entrance with tablet attendance"
-              width={1754}
-              height={896}
-            />
-            <figcaption>Morning attendance with site-ready controls.</figcaption>
-          </figure>
-          <figure>
-            <Image
-              src="/fieldmetrik-crew-panel.png"
-              alt="Construction managers reviewing site records and payment visibility"
-              width={1536}
-              height={1024}
-            />
-            <figcaption>Workforce, reports, and payment visibility in one review flow.</figcaption>
-          </figure>
-        </div>
-      </section>
-
-      <section className="marketing-section benefits-strip">
-        <div className="marketing-section-header">
-          <span>Why FieldMetrik</span>
-          <h2>Built for how Sri Lankan sites actually pay workers.</h2>
-        </div>
-        <div className="benefits-grid">
-          {benefits.map((item) => {
-            const Icon = item.icon;
-            return (
-              <div key={item.title} className="benefit-card">
-                <div className="benefit-icon">
-                  <Icon size={22} />
-                </div>
-                <h3>{item.title}</h3>
-                <p>{item.text}</p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="marketing-section paper-vs-app">
-        <div className="marketing-section-header">
-          <span>Paper book vs FieldMetrik</span>
-          <h2>Stop adding up the attendance book every Saturday.</h2>
-        </div>
-        <div className="paper-vs-app-grid">
-          <div className="paper-vs-app-column before">
-            <h3>Paper book &amp; calculator</h3>
-            <ul>
-              {paperVsApp.map((row) => (
-                <li key={row.paper}>
-                  <X size={16} />
-                  <span>{row.paper}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="paper-vs-app-column after">
-            <h3>With FieldMetrik</h3>
-            <ul>
-              {paperVsApp.map((row) => (
-                <li key={row.app}>
-                  <Check size={16} />
-                  <span>{row.app}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      <section id="workflow" className="marketing-section marketing-split">
-        <div className="marketing-section-header">
-          <span>Workflow</span>
-          <h2>From morning site check-in to payment review.</h2>
-        </div>
-        <div className="workflow-visual-stack">
-          <Image
-            src="/fieldmetrik-workflow-site.png"
-            alt="Site supervisor recording crew attendance at a construction gate"
-            width={1754}
-            height={896}
-          />
-          <div className="workflow-list">
-            {workflowSteps.map((step, index) => (
-              <div key={step}>
-                <strong>{String(index + 1).padStart(2, '0')}</strong>
-                <span>{step}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section id="pricing" className="marketing-section pricing-panel">
-        <div className="marketing-section-header">
-          <span>Pricing</span>
-          <h2>Start free. Upgrade when your sites grow.</h2>
-          <p>Free has no time limit for one site and attendance. Pro and Business add wages, expenses, reports and more sites. Paid plans aren&apos;t on sale yet: these are their launch prices, and nobody is charged today. Ask us on WhatsApp about our free 4-week pilot.</p>
-          <div className="pricing-secondary-actions">
-            <Link href="/pricing" className="btn btn-dark btn-large">Compare plans</Link>
-            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
-              <MessageCircle size={18} />
-              Help with setup
-            </a>
-          </div>
-        </div>
-        <div className="plan-grid plan-grid-landing">
-          {PLAN_ORDER.map((id) => (
-            <div key={id} className={`pricing-card plan-card${id === 'pro' ? ' plan-card-suggested' : ''}`}>
-              <div className="pricing-card-heading">
-                <BadgeCheck size={22} />
-                <span>{PLANS[id].name}</span>
-              </div>
-              {id === 'free' ? (
-                <div className="pricing-amount">
-                  <strong>USD 0</strong>
-                  <span>/ month</span>
-                </div>
-              ) : (
-                <div className="pricing-amount">
-                  <span className="pricing-launch-label">Launch price</span>
-                  <strong>USD {PLANS[id].priceMonthlyUsd}</strong>
-                  <span>/ month</span>
-                </div>
-              )}
-              <PlanFeatureList plan={id} />
-              {id === 'free' ? (
-                <Link href="/signup" className="btn btn-outline btn-large btn-block">Start free</Link>
-              ) : (
-                <a
-                  href={WHATSAPP_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`Ask about ${PLANS[id].name} on WhatsApp`}
-                  className={`btn ${id === 'pro' ? 'btn-primary' : 'btn-outline'} btn-large btn-block`}
-                >
-                  <MessageCircle size={18} aria-hidden="true" />
-                  Ask on WhatsApp
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="marketing-section landing-faq-section">
-        <div className="marketing-section-header">
-          <span>FAQ</span>
-          <h2>Questions contractors ask before switching from the book.</h2>
-        </div>
-        <LandingFaq items={faqItems} />
-      </section>
-
-      <section id="about" className="marketing-section about-strip">
-        <div className="landing-about-product">
-          <div className="about-product-heading">
-            <Image src="/fieldmetrik-mark.png" alt="" width={300} height={300} />
-            <div>
-              <h2>FieldMetrik</h2>
-              <p>A JTK LABS product</p>
-            </div>
-          </div>
-          <p>
-            FieldMetrik is built for practical construction workforce management,
-            daily attendance, site records, reports, and payment clarity.
-          </p>
-          <div className="about-actions">
-            <a href="https://jtklabs.net" target="_blank" rel="noreferrer" className="btn btn-outline btn-large">
-              Visit JTK LABS
-            </a>
-            <Link href="/contact" className="btn btn-dark btn-large">
-              Contact
-            </Link>
-          </div>
-        </div>
-
-        <aside className="connect-card landing-connect-card">
-          <h2>Connect with us</h2>
-          <div className="connect-list">
-            <a href="https://www.linkedin.com/company/jtk-labs" target="_blank" rel="noreferrer" className="connect-item">
-              <span className="connect-icon info">
-                <Linkedin size={22} />
-              </span>
-              <span>
-                <small>LinkedIn</small>
-                <strong>JTK LABS</strong>
-              </span>
-              <ExternalLink size={16} />
-            </a>
-            <a href="mailto:info@jtklabs.net" className="connect-item">
-              <span className="connect-icon warning">
-                <Mail size={22} />
-              </span>
-              <span>
-                <small>Email</small>
-                <strong>info@jtklabs.net</strong>
-              </span>
-            </a>
-            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="connect-item">
-              <span className="connect-icon success">
-                <Phone size={22} />
-              </span>
-              <span>
-                <small>WhatsApp support</small>
-                <strong>+94 75 699 9010</strong>
-              </span>
-            </a>
-          </div>
-        </aside>
-      </section>
 
       <SiteFooter />
     </div>
+  );
+}
+
+/** The web app on a computer (demo data): a browser window with an empty, locked address bar. */
+function BrowserShot({ src, alt }: { src: string; alt: string }) {
+  return (
+    <figure className="browser-shot landing-hero-browser">
+      <div className="browser-frame">
+        <div className="browser-bar" aria-hidden="true">
+          <span className="browser-dots"><i /><i /><i /></span>
+          <span className="browser-address"><Lock size={12} /></span>
+        </div>
+        <Image src={src} alt={alt} width={1440} height={900} priority sizes="(max-width: 1100px) 94vw, 1040px" />
+      </div>
+      <figcaption>Demo data</figcaption>
+    </figure>
+  );
+}
+
+/** The same web app in a phone's browser (demo data), so it never reads as an app-store app. */
+function PhoneShot({ src, alt, sizes, priority = false, className = '' }: {
+  src: string;
+  alt: string;
+  /** Rendered width, so phones download a sharp but small image. */
+  sizes: string;
+  priority?: boolean;
+  className?: string;
+}) {
+  return (
+    <figure className={`phone-shot ${className}`}>
+      <div className="phone-frame">
+        <div className="phone-browser-bar" aria-hidden="true">
+          <span className="browser-address"><Lock size={10} /></span>
+        </div>
+        <Image
+          src={src}
+          alt={alt}
+          width={780}
+          height={1688}
+          priority={priority}
+          sizes={sizes}
+        />
+      </div>
+      <figcaption>Demo data</figcaption>
+    </figure>
   );
 }
