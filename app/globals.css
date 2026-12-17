@@ -2983,7 +2983,7 @@ tbody tr:hover td {
 }
 
 .preview-topline strong {
-  color: var(--color-accent-hover);
+  color: #b45309;
 }
 
 .preview-sample-note {
@@ -3483,7 +3483,7 @@ tbody tr:hover td {
 }
 
 .workflow-list strong {
-  color: var(--color-accent-hover);
+  color: #b45309;
   font-size: 0.9rem;
   font-weight: 900;
 }
@@ -3647,7 +3647,8 @@ tbody tr:hover td {
 
 .typed-headline-typed,
 .typed-headline-ghost {
-  background: linear-gradient(90deg, var(--color-accent) 0%, #f97316 55%, var(--color-accent-hover) 100%);
+  /* Darker end of the brand amber so the large headline keeps at least 3:1 on the page. */
+  background: linear-gradient(90deg, #b45309 0%, #c2410c 55%, #b45309 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -4385,7 +4386,7 @@ body {
 .marketing-section-header span,
 .pricing-panel span,
 .about-strip span {
-  color: #d97706;
+  color: #b45309; /* small text: ≈5:1 on the page background */
 }
 
 /* App page kickers are small text, so they need 4.5:1: #b45309 is ≈5:1 on the app background. */
@@ -4970,8 +4971,8 @@ canvas {
     grid-template-columns: 38px minmax(0, 1fr);
   }
 
-  .connect-item > svg,
-  .connect-item > :last-child:not(:only-child) {
+  /* Hide only the external-link arrow; the label text stays visible on phones. */
+  .connect-item > svg {
     display: none;
   }
 
@@ -7735,4 +7736,169 @@ a.dashboard-attention-row:hover {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+
+/* Landing accessibility fixes (landing critique F7, F12, F24, F30). */
+
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  border-radius: var(--radius-md);
+  background: var(--color-dark);
+  color: #fff;
+  padding: 10px 16px;
+  font-weight: 800;
+  transform: translateY(-160%);
+}
+
+.skip-link:focus-visible {
+  transform: none;
+  outline: 2px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+#main-content:focus {
+  outline: none;
+}
+
+.trust-marquee-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.trust-marquee-wrap .trust-marquee {
+  flex: 1;
+  min-width: 0;
+}
+
+.trust-marquee-wrap.is-paused .trust-track,
+.trust-marquee-wrap:focus-within .trust-track {
+  animation-play-state: paused;
+}
+
+.trust-marquee-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: #fff;
+  color: var(--color-dark);
+  padding: 0 14px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.trust-marquee-toggle:hover {
+  border-color: var(--color-border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trust-marquee-toggle {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Phones get a still list: the chips are readable without waiting for them to scroll by. */
+  .trust-marquee-toggle {
+    display: none;
+  }
+
+  .trust-marquee {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .trust-track {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: auto;
+    gap: 10px;
+    animation: none;
+  }
+
+  .trust-track .trust-chip[aria-hidden="true"] {
+    display: none;
+  }
+
+  .trust-chip {
+    padding: 0;
+    white-space: normal;
+  }
+
+  .trust-chip::after {
+    display: none;
+  }
+
+  /* Hero preview: three stats in one row so the panel fits and the photo shows. */
+  .site-hero-visual {
+    height: 300px;
+  }
+
+  .site-hero-overlay {
+    padding: 10px;
+  }
+
+  .site-hero-overlay .preview-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .site-hero-overlay .preview-metrics div {
+    min-width: 0;
+    padding: 8px;
+  }
+
+  .site-hero-overlay .preview-metrics span {
+    display: block;
+    font-size: 0.7rem;
+    line-height: 1.2;
+  }
+
+  .site-hero-overlay .preview-metrics strong {
+    margin-top: 4px;
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+
+  .site-hero-overlay .preview-sample-note {
+    margin-top: 6px;
+  }
+
+  /* Touch targets of at least 44px. */
+  .public-nav-toggle {
+    min-height: 44px;
+  }
+
+  .site-footer nav {
+    gap: 4px 8px;
+  }
+
+  .site-footer nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 8px;
+  }
+
+  .site-footer nav a:first-child {
+    margin-left: -8px;
+  }
+}
+
+/* The about section's label rule (.about-strip span) is for its kicker only: contact details
+   keep their real case, so the email reads info@jtklabs.net. */
+.about-strip .connect-item span {
+  letter-spacing: normal;
+  text-transform: none;
 }

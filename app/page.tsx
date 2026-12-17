@@ -6,6 +6,7 @@ import { PlanFeatureList } from '@/components/PlanFeatureList';
 import { PLAN_ORDER, PLANS } from '@/lib/plans';
 import { LandingFaq } from '@/components/LandingFaq';
 import { TypedHeadline } from '@/components/TypedHeadline';
+import { TrustMarquee } from '@/components/TrustMarquee';
 import {
   BadgeCheck,
   CalendarCheck,
@@ -148,9 +149,10 @@ const faqItems = [
 export default function LandingPage() {
   return (
     <div className="auth-landing marketing-home">
+      <a href="#main-content" className="skip-link">Skip to content</a>
       <PublicHeader />
 
-      <main className="marketing-hero">
+      <main id="main-content" tabIndex={-1} className="marketing-hero">
         <section className="marketing-copy">
           <div className="hero-badge">
             <ClipboardList size={16} />
@@ -204,20 +206,7 @@ export default function LandingPage() {
       </main>
 
       <section className="trust-band" aria-label="What you get with FieldMetrik">
-        <div className="trust-marquee">
-          <ul className="trust-track">
-            {[0, 1].map((copy) =>
-              trustItems.map((item) => (
-                <li key={`${copy}-${item}`} className="trust-chip" aria-hidden={copy === 1 ? true : undefined}>
-                  <span className="trust-chip-icon">
-                    <Check size={13} strokeWidth={3} />
-                  </span>
-                  {item}
-                </li>
-              )),
-            )}
-          </ul>
-        </div>
+        <TrustMarquee items={trustItems} />
       </section>
 
       <section id="product" className="marketing-section">
