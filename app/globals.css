@@ -7986,49 +7986,7 @@ a.dashboard-attention-row:hover {
   margin-top: 0;
 }
 
-.phone-shot {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  margin: 0;
-}
-
-.phone-frame {
-  width: 100%;
-  overflow: hidden;
-  border: 9px solid var(--color-dark);
-  border-radius: 34px;
-  background: var(--color-dark);
-  box-shadow: 0 28px 60px rgba(15, 23, 42, 0.2);
-}
-
-.phone-frame {
-  border-radius: 34px;
-}
-
-.phone-frame > :first-child {
-  border-radius: 25px 25px 0 0;
-}
-
-.phone-frame img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 0 0 25px 25px;
-}
-
-/* A phone browser's address bar: shows this is a website, not an app-store app. */
-.phone-browser-bar {
-  display: flex;
-  background: #e2e8f0;
-  padding: 7px 10px;
-}
-
-.phone-browser-bar .browser-address {
-  height: 22px;
-}
-
-/* Desktop browser window for the hero. */
+/* Desktop browser window around real app screenshots. */
 .browser-shot {
   display: grid;
   gap: 10px;
@@ -8089,12 +8047,6 @@ a.dashboard-attention-row:hover {
   font-weight: 700;
 }
 
-.phone-shot figcaption {
-  color: #475569;
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
 .marketing-section-header > p {
   margin-top: 12px;
   color: #475569;
@@ -8102,11 +8054,11 @@ a.dashboard-attention-row:hover {
   line-height: 1.65;
 }
 
-/* Daily steps: a real sequence, so the numbers carry meaning. */
+/* Daily steps: a real sequence, so the numbers carry meaning. Each step is a row:
+   a large browser screenshot beside its text, alternating sides. */
 .landing-step-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px;
+  gap: 72px;
   margin: 36px 0 0;
   padding: 0;
   list-style: none;
@@ -8114,14 +8066,29 @@ a.dashboard-attention-row:hover {
 
 .landing-step {
   display: grid;
-  align-content: start;
-  gap: 22px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 56px;
 }
 
-.landing-step-phone {
-  width: 100%;
-  max-width: 236px;
-  justify-self: center;
+.landing-step:nth-child(even) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+}
+
+.landing-step:nth-child(even) .landing-step-shot {
+  order: 2;
+}
+
+.landing-step-copy {
+  max-width: 44ch;
+}
+
+.landing-step-copy h3 {
+  font-size: 1.5rem;
+}
+
+.landing-step-copy p {
+  font-size: 1.02rem;
 }
 
 .landing-step-copy {
@@ -8267,8 +8234,8 @@ h3.pricing-card-heading {
 }
 
 @media (max-width: 980px) {
-  .landing-step-list {
-    gap: 24px;
+  .landing-step {
+    gap: 32px;
   }
 }
 
@@ -8279,42 +8246,22 @@ h3.pricing-card-heading {
   }
 
 
-  /* Phones: each step is a small screen beside its text, so three steps stay short. */
+  /* Narrow screens: screenshot on top, text underneath. */
   .landing-step-list {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
+    gap: 48px;
   }
 
   .landing-step {
-    grid-template-columns: minmax(0, 132px) minmax(0, 1fr);
-    align-items: start;
-    gap: 18px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
   }
 
-  .landing-step-phone {
-    max-width: 132px;
+  .landing-step:nth-child(even) {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .landing-step-phone .phone-frame {
-    border-width: 5px;
-    border-radius: 20px;
-  }
-
-  .landing-step-phone .phone-frame > :first-child {
-    border-radius: 15px 15px 0 0;
-  }
-
-  .landing-step-phone .phone-frame img {
-    border-radius: 0 0 15px 15px;
-  }
-
-  .landing-step-phone .phone-browser-bar {
-    padding: 4px 6px;
-  }
-
-  .landing-step-phone .browser-address {
-    height: 16px;
-    padding: 0 6px;
+  .landing-step:nth-child(even) .landing-step-shot {
+    order: 0;
   }
 
   .browser-bar {

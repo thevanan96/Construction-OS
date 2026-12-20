@@ -85,8 +85,8 @@ export default function SignupPage() {
                             <span>company setup</span>
                         </div>
                         <div>
-                            <strong>Mobile</strong>
-                            <span>site workflows</span>
+                            <strong>No install</strong>
+                            <span>runs in your browser</span>
                         </div>
                         <div>
                             <strong>Ready</strong>

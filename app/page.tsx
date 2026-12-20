@@ -14,9 +14,9 @@ const WHATSAPP_URL = 'https://wa.me/94756999010';
 // Plan-dependent items name their plan, so nothing here promises more than Free includes.
 const trustItems = [
   'Free plan: 1 site, 10 workers, attendance',
-  'Works offline on site',
-  'Workers don’t need smartphones',
-  'Add to your phone’s home screen',
+  'Keeps working if the internet drops',
+  'Workers don’t need an app or a login',
+  'Runs in your browser, nothing to install',
   'Wages, advances and payslips on Pro',
   'CSV exports on Business',
 ];
@@ -25,30 +25,30 @@ const trustItems = [
 const dailySteps = [
   {
     title: 'Mark the day',
-    text: 'Tap present, half day or absent for each worker, or mark the whole gang present at once. Hours and site are saved with each day.',
-    image: '/landing/app-attendance.jpg',
-    alt: 'FieldMetrik Attendance screen on a phone: Quick Mark with 5 of 8 workers marked (demo data)',
+    text: 'Mark present, half day or absent for each worker, or mark the whole gang present in one click. Hours and site are saved with each day.',
+    image: '/landing/web-attendance.jpg',
+    alt: 'FieldMetrik Attendance page in a web browser: Quick Mark with 5 of 8 workers marked and 3 left to mark (demo data)',
     plan: null,
   },
   {
     title: 'See who you owe',
     text: 'Each worker’s earned, paid and balance due updates as you mark attendance and record salary or advances. Biggest balances come first.',
-    image: '/landing/app-balances.jpg',
-    alt: 'FieldMetrik Payments screen on a phone: a worker with Rs. 35,000 balance due, Rs. 45,000 earned and Rs. 10,000 paid (demo data)',
+    image: '/landing/web-balances.jpg',
+    alt: 'FieldMetrik Payments page in a web browser: each worker’s balance due, hours, earned and paid, biggest balance first (demo data)',
     plan: 'On Pro',
   },
   {
     title: 'Pay and hand over a payslip',
     text: 'Record the payment, then print or download a PDF payslip with the days, hours and totals to show the worker.',
-    image: '/landing/app-payslip.jpg',
-    alt: 'FieldMetrik payslip on a phone: 110.5 hours, Rs. 63,000 earned, Rs. 30,000 paid, Rs. 33,000 balance due (demo data)',
+    image: '/landing/web-payslip.jpg',
+    alt: 'FieldMetrik payslip in a web browser: 110.5 hours, Rs. 63,000 earned, Rs. 30,000 paid, Rs. 33,000 balance due (demo data)',
     plan: 'On Pro',
   },
 ];
 
 const siteFacts = [
-  { title: 'Works with weak signal', text: 'Attendance and payments are saved on the phone and sync when the connection comes back.' },
-  { title: 'One phone for the site', text: 'The owner or supervisor marks everyone. Workers don’t need an app, a login or a smartphone.' },
+  { title: 'Keeps working if the internet drops', text: 'Attendance and payments you record offline are saved in your browser and sync when the connection comes back.' },
+  { title: 'One account for the whole gang', text: 'You mark everyone from your own account. Workers don’t need an app, a login or a phone.' },
   { title: 'Made for daily wages', text: 'Half-days, overtime from hours, rate increases and split days across sites.' },
 ];
 
@@ -81,16 +81,16 @@ const faqItems = [
     answer: `Free has no time limit and covers one site, up to 10 workers and attendance. Pro will be USD ${PLANS.pro.priceMonthlyUsd} a month for up to 5 sites and 100 workers, with wages, payments, payslips, expenses and reports. Business will be USD ${PLANS.business.priceMonthlyUsd} a month with unlimited sites and workers and CSV exports. These are launch prices: paid plans aren't on sale yet, so nobody is charged today. Ask us on WhatsApp about our free 4-week pilot.`,
   },
   {
-    question: 'Do my workers need smartphones?',
-    answer: 'No. The owner or supervisor marks attendance for the whole gang from one phone. Workers don’t need an app or a login.',
+    question: 'Do my workers need an app or a login?',
+    answer: 'No. You mark attendance for the whole gang from your own account. Workers don’t need an app, a login or a phone.',
   },
   {
     question: 'Does it work when the site has no signal?',
-    answer: 'Yes. Attendance and payments you record without a connection are saved on the phone and sync automatically when the signal comes back.',
+    answer: 'Yes. Attendance and payments you record without a connection are saved in your browser and sync automatically when the connection comes back.',
   },
   {
     question: 'Do I need to install anything?',
-    answer: 'No. FieldMetrik runs in the browser on any phone or computer. On your phone you can also add it to your home screen so it opens like an app.',
+    answer: 'No. FieldMetrik runs in the web browser on your laptop or desktop computer. Sign in on the website and start.',
   },
   {
     question: 'How are overtime and half-days calculated?',
@@ -126,8 +126,8 @@ export default function LandingPage() {
             <TypedHeadline lead="Mark Every Worker." typed="Pay Every Rupee Right." />
             <p>
               The daily attendance &amp; salary book for Sri Lankan construction sites. Mark your gang in
-              seconds and always know what you owe each worker. Runs in the browser on any phone or
-              computer, with nothing to install.
+              seconds and always know what you owe each worker. Runs in the web browser on your laptop or
+              desktop, with nothing to install.
             </p>
             <div className="hero-actions">
               <Link href="/signup" className="btn btn-primary btn-large">Start free</Link>
@@ -138,7 +138,10 @@ export default function LandingPage() {
             </div>
           </div>
           <BrowserShot
-            src="/landing/app-dashboard.jpg"
+            className="landing-hero-browser"
+            priority
+            sizes="(max-width: 1100px) 94vw, 1040px"
+            src="/landing/web-dashboard.jpg"
             alt="FieldMetrik dashboard in a web browser: 63% of workers marked today, Rs. 157,000 owed to 8 workers, and who needs paying first (demo data)"
           />
         </section>
@@ -150,12 +153,12 @@ export default function LandingPage() {
         <section id="product" className="marketing-section landing-steps" aria-labelledby="steps-heading">
           <div className="marketing-section-header">
             <h2 id="steps-heading">Your Saturday book, done for you.</h2>
-            <p>The same three jobs you do with the attendance book, on the phone you already carry.</p>
+            <p>The same three jobs you do with the attendance book, on your laptop or office computer.</p>
           </div>
           <ol className="landing-step-list">
             {dailySteps.map((step, index) => (
               <li key={step.title} className="landing-step">
-                <PhoneShot src={step.image} alt={step.alt} className="landing-step-phone" sizes="(max-width: 860px) 132px, 236px" />
+                <BrowserShot src={step.image} alt={step.alt} className="landing-step-shot" sizes="(max-width: 860px) 94vw, 700px" />
                 <div className="landing-step-copy">
                   <span className="landing-step-number" aria-hidden="true">{index + 1}</span>
                   <h3>{step.title}</h3>
@@ -274,45 +277,23 @@ export default function LandingPage() {
   );
 }
 
-/** The web app on a computer (demo data): a browser window with an empty, locked address bar. */
-function BrowserShot({ src, alt }: { src: string; alt: string }) {
-  return (
-    <figure className="browser-shot landing-hero-browser">
-      <div className="browser-frame">
-        <div className="browser-bar" aria-hidden="true">
-          <span className="browser-dots"><i /><i /><i /></span>
-          <span className="browser-address"><Lock size={12} /></span>
-        </div>
-        <Image src={src} alt={alt} width={1440} height={900} priority sizes="(max-width: 1100px) 94vw, 1040px" />
-      </div>
-      <figcaption>Demo data</figcaption>
-    </figure>
-  );
-}
-
-/** The same web app in a phone's browser (demo data), so it never reads as an app-store app. */
-function PhoneShot({ src, alt, sizes, priority = false, className = '' }: {
+/** A real app page (demo data) in a desktop browser window with an empty, locked address bar. */
+function BrowserShot({ src, alt, sizes, priority = false, className = '' }: {
   src: string;
   alt: string;
-  /** Rendered width, so phones download a sharp but small image. */
+  /** Rendered width, so small screens download a smaller image. */
   sizes: string;
   priority?: boolean;
   className?: string;
 }) {
   return (
-    <figure className={`phone-shot ${className}`}>
-      <div className="phone-frame">
-        <div className="phone-browser-bar" aria-hidden="true">
-          <span className="browser-address"><Lock size={10} /></span>
+    <figure className={`browser-shot ${className}`}>
+      <div className="browser-frame">
+        <div className="browser-bar" aria-hidden="true">
+          <span className="browser-dots"><i /><i /><i /></span>
+          <span className="browser-address"><Lock size={12} /></span>
         </div>
-        <Image
-          src={src}
-          alt={alt}
-          width={780}
-          height={1688}
-          priority={priority}
-          sizes={sizes}
-        />
+        <Image src={src} alt={alt} width={1440} height={900} priority={priority} sizes={sizes} />
       </div>
       <figcaption>Demo data</figcaption>
     </figure>

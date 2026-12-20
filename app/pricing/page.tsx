@@ -21,7 +21,7 @@ const comparison: { label: string; free: Cell; pro: Cell; business: Cell }[] = [
   { label: 'Sites', free: '1', pro: 'Up to 5', business: 'Unlimited' },
   { label: 'Workers', free: 'Up to 10', pro: 'Up to 100', business: 'Unlimited' },
   { label: 'Daily attendance and hours', free: true, pro: true, business: true },
-  { label: 'Works offline on site', free: true, pro: true, business: true },
+  { label: 'Keeps working if the internet drops', free: true, pro: true, business: true },
   { label: 'Wages, advances and payments', free: false, pro: true, business: true },
   { label: 'Payslips', free: false, pro: true, business: true },
   { label: 'Site expenses and materials', free: false, pro: true, business: true },
