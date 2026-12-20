@@ -5,10 +5,15 @@ import { Employee, Attendance, AttendanceStatus, Expense, Payment, Site, Materia
 import { useRouter } from 'next/navigation';
 import { supabase } from './supabase';
 import type { Session } from '@supabase/supabase-js';
-import { dequeue, dequeueAttendanceDay, enqueue, isNetworkFailure, loadQueue } from './offlineQueue';
+import {
+    applyPaymentOps, clearPaymentRefusal, clearUserQueue, dequeue, dequeueAttendanceDay, enqueue, getPaymentId, isNetworkFailure,
+    isPaymentOp, isTemporaryFailure, loadQueue, markPaymentRefused, type PaymentOp, type PaymentOpInput, type QueueOp,
+} from './offlineQueue';
 import { attendanceDayId, newId } from './attendanceIds';
 import { removeAttachment } from './storage';
 import { toast } from './feedback';
+import { formatCurrency } from './currency';
+import { formatDisplayDate } from './dateUtils';
 import { planLimitFromError, reportWriteError, showLimitReached } from './limits';
 import { DEFAULT_ENTITLEMENTS, EARLY_ACCESS_ENTITLEMENTS, type Entitlements } from './plans';
 
@@ -22,6 +27,9 @@ type StoredRole = {
 export type AttendanceDay = { employeeId: string; date: string; records: Attendance[] };
 /** 'offline' means kept in this browser until the connection is back. */
 export type SaveResult = 'saved' | 'offline' | 'failed';
+
+/** A payment the server refused. It is not counted in any balance. */
+export type RefusedPayment = { id: string; payment: Payment; reason: string };
 
 export type BalancesStatus = 'loading' | 'ready' | 'stale' | 'failed';
 
@@ -37,6 +45,12 @@ interface AppContextType {
     isLoading: boolean;
     isOffline: boolean;
     pendingSyncCount: number;
+    /** Payments kept in this browser that have not reached the server yet. They are included in `payments`. */
+    waitingPaymentIds: string[];
+    /** Payments the server refused. They are not in `payments`. */
+    refusedPayments: RefusedPayment[];
+    retryRefusedPayment: (id: string) => Promise<SaveResult>;
+    removeRefusedPayment: (id: string) => void;
     /** When business data last loaded in full from the server; null until the first full load. */
     dataLoadedAt: Date | null;
     /** True when the most recent data load failed for at least one table. */
@@ -64,7 +78,7 @@ interface AppContextType {
     updateAttendanceSegment: (id: string, data: Partial<Attendance>) => Promise<SaveResult>;
     deleteAttendanceSegment: (id: string) => Promise<SaveResult>;
     addPayment: (payment: Omit<Payment, 'id'>) => Promise<boolean>;
-    updatePayment: (id: string, data: Partial<Payment>) => Promise<boolean>;
+    updatePayment: (id: string, data: Partial<Payment>) => Promise<SaveResult>;
     deletePayment: (id: string) => Promise<boolean>;
     addSite: (site: Omit<Site, 'id'>) => Promise<boolean>;
     updateSite: (id: string, data: Partial<Site>) => Promise<boolean>;
@@ -287,6 +301,7 @@ async function fetchAllRows(table: string, newestFirstBy: 'created_at' | 'date')
     return { data: rows, error: null };
 }
 
+const paymentKey = (id: string) => `payment:${id}`;
 const attendanceDayKey = (day: { employeeId: string; date: string }) => `${day.employeeId}|${day.date.slice(0, 10)}`;
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -304,7 +319,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const changeCounter = useRef(0);
     const isSyncing = useRef(false);
     const syncAgain = useRef(false);
-    const [payments, setPayments] = useState<Payment[]>([]);
+    const [payments, setPaymentsState] = useState<Payment[]>([]);
+    const paymentsRef = useRef<Payment[]>([]);
+    // Known as soon as the session is, so loading can find this account's queued changes.
+    const userIdRef = useRef<string | null>(null);
     const [expenses, setExpenses] = useState<Expense[]>([]);
     const [materials, setMaterials] = useState<Material[]>([]);
     const [materialTransactions, setMaterialTransactions] = useState<MaterialTransaction[]>([]);
@@ -312,7 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false);
-    const [pendingSyncCount, setPendingSyncCount] = useState(0);
+    const [queuedOps, setQueuedOps] = useState<QueueOp[]>([]);
     const [entitlements, setEntitlements] = useState<Entitlements>(EARLY_ACCESS_ENTITLEMENTS);
     const [dataLoadedAt, setDataLoadedAt] = useState<Date | null>(null);
     const [dataLoadFailed, setDataLoadFailed] = useState(false);
@@ -325,6 +343,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     function setAttendance(next: Attendance[] | ((prev: Attendance[]) => Attendance[])) {
         attendanceRef.current = typeof next === 'function' ? next(attendanceRef.current) : next;
         setAttendanceState(attendanceRef.current);
+    }
+
+    function setPayments(next: Payment[] | ((prev: Payment[]) => Payment[])) {
+        paymentsRef.current = typeof next === 'function' ? next(paymentsRef.current) : next;
+        setPaymentsState(paymentsRef.current);
+    }
+
+    /** Changes queued in this browser by the signed-in account. */
+    function loadUserQueue(): QueueOp[] {
+        const userId = userIdRef.current;
+        return userId ? loadQueue().filter(op => op.userId === undefined || op.userId === userId) : [];
+    }
+
+    function refreshQueue() {
+        setQueuedOps(loadUserQueue());
+    }
+
+    const refusedPayments: RefusedPayment[] = queuedOps.flatMap(op =>
+        op.type === 'addPayment' && op.refused ? [{ id: op.id, payment: op.payment, reason: op.refused }] : []);
+    const waitingPaymentIds = [...new Set(queuedOps.flatMap(op =>
+        (op.type === 'addPayment' && !op.refused) || op.type === 'updatePayment' ? [getPaymentId(op)] : []))];
+    const pendingSyncCount = queuedOps.length - refusedPayments.length;
+
+    /** Use freshly loaded payments, but keep ones that changed here since the load began or are still waiting to send. */
+    function applyLoadedPayments(loaded: Payment[], loadStartedAt: number) {
+        const isKept = (payment: Payment) => dayChains.current.has(paymentKey(payment.id))
+            || (daySettledAt.current.get(paymentKey(payment.id)) ?? 0) > loadStartedAt;
+        const current = [...paymentsRef.current.filter(isKept), ...loaded.filter(payment => !isKept(payment))];
+        setPayments(applyPaymentOps(current, loadUserQueue()));
     }
 
     function replaceLocalDays(days: AttendanceDay[]) {
@@ -345,7 +392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ]);
 
         // Days saved offline are not on the server yet.
-        const queuedDays = loadQueue().filter(op => op.type === 'saveAttendanceDay' && !keepKeys.has(attendanceDayKey(op))) as AttendanceDay[];
+        const queuedDays = loadUserQueue().filter(op => op.type === 'saveAttendanceDay' && !keepKeys.has(attendanceDayKey(op))) as AttendanceDay[];
         if (queuedDays.length > 0) replaceLocalDays(queuedDays);
     }
 
@@ -406,7 +453,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (payData) {
-            setPayments(payData.map(mapPaymentRow));
+            applyLoadedPayments(payData.map(mapPaymentRow), loadStartedAt);
         }
 
         if (expData) {
@@ -441,6 +488,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // Initial Data Fetch & Auth Subscription
     useEffect(() => {
         const handleAuthChange = async (session: Session | null) => {
+            userIdRef.current = session?.user?.id ?? null;
+            refreshQueue();
             if (session?.user) {
                 // Optimistically set user to unblock UI immediately
                 const optimisticUser: User = {
@@ -671,21 +720,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { data, error, status };
     };
 
-    const insertPayment = async (data: Omit<Payment, 'id'>) => {
-        if (!user) return { data: null, error: null, status: 0 };
+    /** Send one queued payment change. Sending the same one again has no further effect. */
+    const writePaymentOp = async (op: PaymentOp) => {
+        if (op.type === 'addPayment') {
+            const { payment } = op;
+            return supabase.from('payments').upsert({
+                id: payment.id,
+                user_id: user!.id,
+                employee_id: payment.employeeId,
+                amount: payment.amount,
+                date: payment.date,
+                type: payment.type || 'salary',
+                notes: payment.notes,
+                receipt_path: payment.receiptPath || null
+            }, { onConflict: 'id', ignoreDuplicates: true });
+        }
+        if (op.type === 'deletePayment') return supabase.from('payments').delete().eq('id', op.targetId);
 
-        const { data: inserted, error, status } = await supabase.from('payments').insert({
-            user_id: user.id,
-            employee_id: data.employeeId,
-            amount: data.amount,
-            date: data.date,
-            type: data.type || 'salary',
-            notes: data.notes,
-            receipt_path: data.receiptPath || null
-        }).select().single();
-
-        return { data: inserted, error, status };
+        const { changes } = op;
+        const updates: Record<string, unknown> = {};
+        if (changes.amount !== undefined) updates.amount = changes.amount;
+        if (changes.date) updates.date = changes.date;
+        if (changes.type) updates.type = changes.type;
+        if (changes.notes !== undefined) updates.notes = changes.notes;
+        if ('receiptPath' in changes) updates.receipt_path = changes.receiptPath || null;
+        return supabase.from('payments').update(updates).eq('id', op.targetId);
     };
+
+    type WriteError = { message?: string; hint?: string | null; code?: string };
+    type SendResult = { result: 'saved' | 'waiting' | 'refused' | 'dropped'; error?: WriteError; offline?: boolean };
+
+    /** Try to send a queued payment change. It stays in the queue until the server has answered. */
+    const sendPaymentOp = (op: PaymentOp, onRefused: (error: WriteError) => void): Promise<SendResult> =>
+        runInOrder([paymentKey(getPaymentId(op))], async (): Promise<SendResult> => {
+            const samePayment = loadUserQueue().filter(isPaymentOp).filter(queued => getPaymentId(queued) === getPaymentId(op));
+            if (!samePayment.some(queued => queued.id === op.id)) return { result: 'dropped' }; // deleted or sent meanwhile
+            if (samePayment[0].id !== op.id) return { result: 'waiting' }; // an earlier change must go first
+
+            const { error, status } = await writePaymentOp(op);
+            if (error && isTemporaryFailure(status)) return { result: 'waiting', offline: isNetworkFailure(status) };
+            if (error) {
+                console.error('Payment change refused:', error);
+                onRefused(error);
+                return { result: 'refused', error };
+            }
+
+            dequeue(op.id);
+            if (op.type !== 'addPayment' && op.oldReceiptPath) {
+                removeAttachment('payment-receipts', op.oldReceiptPath).catch(err => console.error('Error removing payment receipt:', err));
+            }
+            return { result: 'saved' };
+        });
 
     /** Run `task` once every earlier save for the same worker-days has finished. */
     const runInOrder = <T,>(keys: string[], task: () => Promise<T>): Promise<T> => {
@@ -754,15 +839,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const { error, status } = await writeAttendanceDays(current);
             if (!error) {
                 current.forEach(day => dequeueAttendanceDay(day.employeeId, day.date));
-                setPendingSyncCount(loadQueue().length);
+                refreshQueue();
                 return 'saved';
             }
 
             const unsaved = current.filter(isNewest);
             if (unsaved.length === 0) return 'failed';
             if (isNetworkFailure(status)) {
-                unsaved.forEach(day => enqueue({ type: 'saveAttendanceDay', ...day }));
-                setPendingSyncCount(loadQueue().length);
+                unsaved.forEach(day => enqueue({ type: 'saveAttendanceDay', ...day }, user!.id));
+                refreshQueue();
                 toast.savedOffline();
                 return 'offline';
             }
@@ -817,95 +902,104 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const deleteAttendanceSegment = (id: string) =>
         changeSegment(id, records => records.filter(record => record.id !== id));
 
-    const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> => {
-        if (!user) return false;
+    /** Put one payment back as it was, leaving every other payment alone. */
+    const restorePayment = (id: string, before: Payment | undefined) => setPayments(prev => {
+        if (!before) return prev.filter(payment => payment.id !== id);
+        return prev.some(payment => payment.id === id)
+            ? prev.map(payment => payment.id === id ? before : payment)
+            : [before, ...prev];
+    });
 
-        const previousPayments = [...payments];
-        const tempId = 'temp-' + Date.now();
+    /** Store the change in this browser first, then send it, so closing the page or losing the connection can't lose it. */
+    const changePayment = async (input: PaymentOpInput, failedTitle: string): Promise<SaveResult> => {
+        if (!user) return 'failed';
 
-        // Optimistic
-        setPayments(prev => [{
-            id: tempId,
-            employeeId: data.employeeId,
-            amount: data.amount,
-            date: data.date,
-            type: data.type || 'salary',
-            notes: data.notes || '',
-            receiptPath: data.receiptPath
-        }, ...prev]);
-
-        const { data: inserted, error, status } = await insertPayment(data);
-
-        if (error || !inserted) {
-            if (isNetworkFailure(status)) {
-                setPendingSyncCount(enqueue({ type: 'addPayment', tempId, payload: data }).length);
-                toast.savedOffline();
-                return false;
-            }
-            console.error('Error adding payment:', error);
-            reportWriteError("Couldn't add payment", error);
-            setPayments(previousPayments);
-            return false;
-        } else {
-            setPayments(prev => prev.map(p => p.id === tempId ? mapPaymentRow(inserted) : p));
+        const id = getPaymentId(input);
+        const before = paymentsRef.current.find(payment => payment.id === id);
+        let op: PaymentOp;
+        try {
+            op = enqueue(input, user.id) as PaymentOp;
+        } catch (err) {
+            console.error('Error storing payment change:', err);
+            toast.error(failedTitle, { description: "This browser couldn't store it safely, so nothing was changed." });
+            return 'failed';
         }
-        return true;
+        setPayments(prev => applyPaymentOps(prev, [op]));
+
+        const { result, error } = await sendPaymentOp(op, () => {
+            dequeue(op.id);
+            restorePayment(id, before);
+        });
+        refreshQueue();
+
+        if (result === 'saved') return 'saved';
+        if (result === 'waiting') {
+            toast.paymentWaiting();
+            return 'offline';
+        }
+        if (result === 'refused') reportWriteError(failedTitle, error);
+        return 'failed';
     };
 
-    const updatePayment = async (id: string, data: Partial<Payment>): Promise<boolean> => {
-        if (!user) return false;
+    const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> => await changePayment({
+        type: 'addPayment',
+        payment: { ...data, id: newId(), type: data.type || 'salary', notes: data.notes || '' }
+    }, "Couldn't add payment") === 'saved';
 
-        const previousPayments = [...payments];
-
-        // Optimistic Update
-        setPayments(prev => prev.map(p => p.id === id ? { ...p, ...data } : p));
-
-        const updates: Record<string, unknown> = {};
-        if (data.amount !== undefined) updates.amount = data.amount;
-        if (data.date) updates.date = data.date;
-        if (data.type) updates.type = data.type;
-        if (data.notes !== undefined) updates.notes = data.notes;
+    const updatePayment = (id: string, data: Partial<Payment>): Promise<SaveResult> => {
+        const { receiptPath, ...changes } = data;
         // 'in' (not !== undefined): callers signal "clear the receipt" with an explicit
         // `receiptPath: undefined` key, which must be distinguishable from "field not touched".
-        if ('receiptPath' in data) updates.receipt_path = data.receiptPath || null;
-
-        const { error } = await supabase.from('payments').update(updates).eq('id', id);
-
-        if (error) {
-            console.error('Update Payment Error:', error);
-            reportWriteError("Couldn't update payment", error);
-            setPayments(previousPayments);
-            return false;
-        }
-        return true;
+        const changesReceipt = 'receiptPath' in data;
+        const oldReceiptPath = paymentsRef.current.find(payment => payment.id === id)?.receiptPath;
+        return changePayment({
+            type: 'updatePayment',
+            targetId: id,
+            changes: changesReceipt ? { ...changes, receiptPath: receiptPath ?? null } : changes,
+            oldReceiptPath: changesReceipt && oldReceiptPath !== receiptPath ? oldReceiptPath : undefined
+        }, "Couldn't update payment");
     };
 
-    const deletePayment = async (id: string): Promise<boolean> => {
-        if (!user) return false;
+    const deletePayment = async (id: string): Promise<boolean> => await changePayment({
+        type: 'deletePayment',
+        targetId: id,
+        oldReceiptPath: paymentsRef.current.find(payment => payment.id === id)?.receiptPath
+    }, "Couldn't delete payment") === 'saved';
 
-        const previousPayments = [...payments];
-        const receiptPathToClean = payments.find(p => p.id === id)?.receiptPath;
-        // Optimistic Update
-        setPayments(prev => prev.filter(p => p.id !== id));
+    /** Keep a refused payment aside with the reason, and stop counting it. */
+    const setPaymentAside = (op: PaymentOp, error: WriteError) => {
+        const isWorkerGone = error.code === '23503';
+        markPaymentRefused(op.id, isWorkerGone
+            ? 'This worker is no longer in your list.'
+            : planLimitFromError(error)?.message || 'The server did not accept it.');
+        restorePayment(getPaymentId(op), undefined);
+    };
 
-        const { error, status } = await supabase.from('payments').delete().eq('id', id);
+    const retryRefusedPayment = async (id: string): Promise<SaveResult> => {
+        clearPaymentRefusal(id);
+        const op = loadUserQueue().find(queued => queued.id === id);
+        refreshQueue();
+        if (op?.type !== 'addPayment') return 'failed';
 
-        if (error) {
-            if (isNetworkFailure(status)) {
-                setPendingSyncCount(enqueue({ type: 'deletePayment', targetId: id }).length);
-                toast.savedOffline();
-                return false;
-            }
-            console.error('Delete Payment Error:', error);
-            reportWriteError("Couldn't delete payment", error);
-            setPayments(previousPayments);
-            return false;
+        setPayments(prev => applyPaymentOps(prev, [op]));
+        const { result, error } = await sendPaymentOp(op, refusal => setPaymentAside(op, refusal));
+        refreshQueue();
+
+        if (result === 'saved') return 'saved';
+        if (result === 'waiting') {
+            toast.paymentWaiting();
+            return 'offline';
         }
+        if (planLimitFromError(error)) reportWriteError('Payment not saved', error);
+        else toast.error('Payment still not saved', { description: 'It stays on this page until you try again or remove it.' });
+        return 'failed';
+    };
 
-        if (receiptPathToClean) {
-            removeAttachment('payment-receipts', receiptPathToClean).catch(err => console.error('Error removing payment receipt:', err));
-        }
-        return true;
+    const removeRefusedPayment = (id: string) => {
+        const receiptPath = refusedPayments.find(item => item.id === id)?.payment.receiptPath;
+        dequeue(id);
+        refreshQueue();
+        if (receiptPath) removeAttachment('payment-receipts', receiptPath).catch(err => console.error('Error removing receipt:', err));
     };
 
     // Only one sync at a time: two at once would send the same queued payment or shift twice.
@@ -929,7 +1023,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!user) return;
         if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-        let queue = loadQueue();
         let rejectedByPlan = false;
         let needsReload = false;
         // Queued changes refused by the plan (not by the network) are dropped; tell the user why.
@@ -939,7 +1032,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return !!limit;
         };
 
-        for (const op of [...queue]) {
+        for (const op of loadUserQueue()) {
             if (op.type === 'saveAttendanceDay' || op.type === 'markAttendance') {
                 const { employeeId, date } = op.type === 'markAttendance' ? op.payload : op;
                 const records = op.type === 'markAttendance'
@@ -959,8 +1052,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     needsReload = true;
                 }
                 if (op.type === 'markAttendance') needsReload = true;
-                queue = dequeue(op.id);
-                setPendingSyncCount(queue.length);
+                dequeue(op.id);
+                refreshQueue();
             } else if (op.type === 'addAttendanceSegment') {
                 await supabase
                     .from('attendance')
@@ -974,52 +1067,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 if (error) {
                     if (isNetworkFailure(status)) break;
                     if (noteRejected(error)) rejectedByPlan = true;
-                    queue = dequeue(op.id);
-                    setPendingSyncCount(queue.length);
+                    dequeue(op.id);
+                    refreshQueue();
                     continue;
                 }
 
                 if (inserted) needsReload = true;
-                queue = dequeue(op.id);
-                setPendingSyncCount(queue.length);
+                dequeue(op.id);
+                refreshQueue();
             } else if (op.type === 'updateAttendanceSegment') {
                 const { error, status } = await supabase.from('attendance').update(buildAttendanceUpdates(op.payload)).eq('id', op.targetId);
 
                 if (error && isNetworkFailure(status)) break;
                 if (noteRejected(error)) rejectedByPlan = true;
 
-                queue = dequeue(op.id);
-                setPendingSyncCount(queue.length);
+                dequeue(op.id);
+                refreshQueue();
             } else if (op.type === 'deleteAttendanceSegment') {
                 const { error, status } = await supabase.from('attendance').delete().eq('id', op.targetId);
 
                 if (error && isNetworkFailure(status)) break;
                 if (noteRejected(error)) rejectedByPlan = true;
 
-                queue = dequeue(op.id);
-                setPendingSyncCount(queue.length);
-            } else if (op.type === 'addPayment') {
-                const { data: inserted, error, status } = await insertPayment(op.payload);
+                dequeue(op.id);
+                refreshQueue();
+            } else {
+                if (op.type === 'addPayment' && op.refused) continue;
 
-                if (error || !inserted) {
-                    if (isNetworkFailure(status)) break;
-                    if (noteRejected(error)) rejectedByPlan = true;
-                    queue = dequeue(op.id);
-                    setPendingSyncCount(queue.length);
-                    continue;
+                const { result, error, offline } = await sendPaymentOp(op, refusal => {
+                    if (op.type === 'addPayment') setPaymentAside(op, refusal);
+                    else dequeue(op.id);
+                });
+                refreshQueue();
+                if (offline) break;
+                if (result !== 'refused') continue;
+
+                const isLimit = noteRejected(error ?? null);
+                if (op.type === 'addPayment') {
+                    if (!isLimit) toast.error(`Payment of ${formatCurrency(op.payment.amount)} was not saved`, {
+                        key: `refused-${op.id}`,
+                        description: `For ${formatDisplayDate(op.payment.date)}. It isn't counted in the balance. Open Payments to try again.`,
+                        duration: 20000,
+                    });
+                } else {
+                    if (!isLimit) toast.error(`Couldn't ${op.type === 'updatePayment' ? 'update' : 'delete'} a payment you changed offline`, {
+                        description: 'It is back to how it was.',
+                        duration: 20000,
+                    });
+                    needsReload = true;
                 }
-
-                setPayments(prev => prev.map(p => p.id === op.tempId ? mapPaymentRow(inserted) : p));
-                queue = dequeue(op.id);
-                setPendingSyncCount(queue.length);
-            } else if (op.type === 'deletePayment') {
-                const { error, status } = await supabase.from('payments').delete().eq('id', op.targetId);
-
-                if (error && isNetworkFailure(status)) break;
-                if (noteRejected(error)) rejectedByPlan = true;
-
-                queue = dequeue(op.id);
-                setPendingSyncCount(queue.length);
             }
         }
 
@@ -1029,7 +1125,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     // Offline queue: track connectivity and flush pending attendance/payment ops once back online.
     useEffect(() => {
-        setPendingSyncCount(loadQueue().length);
+        refreshQueue();
+        window.addEventListener('storage', refreshQueue); // another tab sent or queued something
 
         const handleOnline = () => {
             setIsOffline(false);
@@ -1047,9 +1144,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return () => {
             window.removeEventListener('online', handleOnline);
             window.removeEventListener('offline', handleOffline);
+            window.removeEventListener('storage', refreshQueue);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user]);
+
+    // The browser only reports losing the network itself, not an unreachable server, so also retry on a timer.
+    const hasWaitingChanges = pendingSyncCount > 0 && !isOffline;
+    useEffect(() => {
+        if (!user || !hasWaitingChanges) return;
+        const timer = setInterval(syncQueue, 20000);
+        return () => clearInterval(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user, hasWaitingChanges]);
 
     const addSite = async (data: Omit<Site, 'id'>): Promise<boolean> => {
         if (!user) return false;
@@ -1419,6 +1526,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
         }
 
+        clearUserQueue(user.id);
+        refreshQueue();
+
         photoPathsToClean.forEach(path => {
             removeAttachment('employee-photos', path).catch(err => console.error('Error removing employee photo:', err));
         });
@@ -1440,6 +1550,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const logout = async () => {
         // 1. Clear local state immediately
+        userIdRef.current = null;
+        refreshQueue();
         setUser(null);
         setEmployees([]);
         setAttendance([]);
@@ -1461,6 +1573,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return (
         <AppContext.Provider value={{
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
+            waitingPaymentIds, refusedPayments, retryRefusedPayment, removeRefusedPayment,
             dataLoadedAt, dataLoadFailed, balancesStatus, balancesLoadedAt, reloadData,
             entitlements, refreshEntitlements,
             addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,

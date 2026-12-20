@@ -62,6 +62,12 @@ export const toast = {
         key: 'saved-offline',
         description: 'Your change will sync automatically when you are back online.',
     }),
+    /** Shown when a payment change could not reach the server yet. */
+    paymentWaiting: () => showToast('info', 'Saved on this computer, not sent yet', {
+        key: 'payment-waiting',
+        description: "It will be sent when the connection is back. Don't enter it again.",
+        duration: 8000,
+    }),
 };
 
 export function subscribeToToasts(listener: ToastListener) {

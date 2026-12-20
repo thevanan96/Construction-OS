@@ -165,12 +165,12 @@ export function Navbar() {
                     {isOffline ? (
                         <span className="sync-status-pill sync-status-offline" title="You're offline. Changes will sync automatically once reconnected.">
                             <WifiOff size={14} />
-                            <span>Offline{pendingSyncCount > 0 ? ` · ${pendingSyncCount} pending` : ''}</span>
+                            <span>Offline{pendingSyncCount > 0 ? `, ${pendingSyncCount} not sent yet` : ''}</span>
                         </span>
                     ) : pendingSyncCount > 0 ? (
-                        <span className="sync-status-pill sync-status-syncing" title="Syncing offline changes...">
+                        <span className="sync-status-pill sync-status-syncing" title="Saved on this computer. They will be sent when the server can be reached.">
                             <RefreshCw size={14} className="sync-status-spin" />
-                            <span>Syncing {pendingSyncCount}…</span>
+                            <span>{pendingSyncCount} not sent yet</span>
                         </span>
                     ) : null}
 

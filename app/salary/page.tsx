@@ -6,6 +6,7 @@ import { useApp } from '@/lib/store';
 import { usePlan } from '@/lib/usePlan';
 import { PlanNotice } from '@/components/PlanNotice';
 import { BalancesNotice } from '@/components/BalancesNotice';
+import { UnsentPayments } from '@/components/UnsentPayments';
 import { Modal } from '@/components/Modal';
 import { confirmDialog, toast } from '@/lib/feedback';
 import { AlertTriangle, BadgeDollarSign, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FileText, Loader2, Paperclip, Pencil, Receipt, Search, Timer, Trash2, Wallet, X } from 'lucide-react';
@@ -25,7 +26,7 @@ const formatPaymentType = (type?: string) => {
 };
 
 export default function SalaryPage() {
-    const { employees, attendance, payments, user, addPayment, updatePayment, deletePayment, sites, balancesStatus } = useApp();
+    const { employees, attendance, payments, user, addPayment, updatePayment, deletePayment, sites, balancesStatus, waitingPaymentIds } = useApp();
     // Without every pay record, the amounts owed would be wrong, so none are shown and Pay is off.
     const balancesKnown = balancesStatus === 'ready' || balancesStatus === 'stale';
     const showAmount = (amount: number) => balancesKnown ? formatCurrency(amount) : '—';
@@ -248,6 +249,7 @@ export default function SalaryPage() {
             </div>
 
             <BalancesNotice />
+            <UnsentPayments />
 
             <div className="insight-strip">
                 <div className="insight-card">
@@ -343,6 +345,7 @@ export default function SalaryPage() {
                                                     <td className="p-3 font-medium">{emp?.name || 'Unknown'}</td>
                                                     <td className="p-3">
                                                         <span className={`payment-type-badge payment-type-${p.type || 'salary'}`}>{formatPaymentType(p.type)}</span>
+                                                        {waitingPaymentIds.includes(p.id) && <span className="payment-waiting-badge">Waiting to send</span>}
                                                     </td>
                                                     <td className="p-3 text-gray-500">
                                                         {p.notes}
@@ -449,6 +452,9 @@ export default function SalaryPage() {
                                     <p className="payment-card-note">
                                         {!balancesKnown ? 'Not loaded' : state === 'owed' ? 'Payment recommended' : 'No outstanding balance'}
                                     </p>
+                                    {payments.some(p => p.employeeId === emp.id && waitingPaymentIds.includes(p.id)) && (
+                                        <span className="payment-waiting-badge">Payment waiting to send</span>
+                                    )}
                                 </div>
 
                                 <div className="financial-grid">
@@ -588,6 +594,7 @@ export default function SalaryPage() {
                                                     <td className="font-mono text-sm">{payment.date.split('T')[0]}</td>
                                                     <td>
                                                         <span className={`payment-type-badge payment-type-${payment.type || 'salary'}`}>{formatPaymentType(payment.type)}</span>
+                                                        {waitingPaymentIds.includes(payment.id) && <span className="payment-waiting-badge">Waiting to send</span>}
                                                     </td>
                                                     <td className="text-sm text-[var(--color-text-muted)]">
                                                         {payment.notes || '-'}
@@ -754,19 +761,16 @@ export default function SalaryPage() {
                     <form onSubmit={async (e) => {
                         e.preventDefault();
                         if (editingPayment) {
-                            const saved = await updatePayment(editingPayment.id, {
+                            const result = await updatePayment(editingPayment.id, {
                                 amount: Number(editingPayment.amount),
                                 date: editingPayment.date,
                                 notes: editingPayment.notes,
                                 receiptPath: editingPayment.receiptPath
                             });
-                            // Only clean up the old receipt once the DB write actually succeeded —
-                            // otherwise the DB still points at it (e.g. save failed/rolled back offline)
-                            // and deleting it here would leave a broken reference.
-                            if (saved) toast.success('Payment updated');
-                            if (saved && initialEditReceiptPath && initialEditReceiptPath !== editingPayment.receiptPath) {
-                                removeAttachment('payment-receipts', initialEditReceiptPath).catch(err => console.error('Error removing old receipt:', err));
-                            }
+                            // Keep what was typed when the change was refused. The store removes a replaced
+                            // receipt, but only after the change has reached the server.
+                            if (result === 'failed') return;
+                            if (result === 'saved') toast.success('Payment updated');
                             setEditingPayment(null);
                             setInitialEditReceiptPath(undefined);
                         }
