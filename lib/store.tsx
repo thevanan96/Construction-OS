@@ -23,6 +23,8 @@ export type AttendanceDay = { employeeId: string; date: string; records: Attenda
 /** 'offline' means kept in this browser until the connection is back. */
 export type SaveResult = 'saved' | 'offline' | 'failed';
 
+export type BalancesStatus = 'loading' | 'ready' | 'stale' | 'failed';
+
 interface AppContextType {
     employees: Employee[];
     attendance: Attendance[];
@@ -39,6 +41,13 @@ interface AppContextType {
     dataLoadedAt: Date | null;
     /** True when the most recent data load failed for at least one table. */
     dataLoadFailed: boolean;
+    /**
+     * Whether amounts owed can be trusted. They need workers, attendance and payments together:
+     * 'failed' means they never loaded; 'stale' means a later refresh failed and the last loaded records are shown.
+     */
+    balancesStatus: BalancesStatus;
+    /** When workers, attendance and payments last all loaded; null until they have. */
+    balancesLoadedAt: Date | null;
     /** Re-fetch all business data; resolves true when every table loaded. */
     reloadData: () => Promise<boolean>;
     /** The company's plan as the database enforces it. */
@@ -251,6 +260,33 @@ function buildAttendanceUpdates(data: Partial<Attendance>): Record<string, unkno
     return updates;
 }
 
+const LOAD_PAGE_SIZE = 1000;
+
+/**
+ * Load every row of a table. The server sends a limited number of rows per request (1,000 by default)
+ * without saying that any are missing, so keep asking for the rows after the last one received.
+ */
+async function fetchAllRows(table: string, newestFirstBy: 'created_at' | 'date') {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const rows: any[] = [];
+
+    while (true) {
+        let query = supabase.from(table).select('*', { count: 'exact' }).order('id').limit(LOAD_PAGE_SIZE);
+        if (rows.length > 0) query = query.gt('id', rows[rows.length - 1].id);
+
+        const { data, error, count } = await query;
+        if (error) return { data: null, error };
+
+        rows.push(...data);
+        // `count` is how many rows were left, including this page.
+        if (data.length === 0 || (count !== null && data.length >= count)) break;
+    }
+
+    const newestFirst = (a?: string | null, b?: string | null) => (b || '').localeCompare(a || '');
+    rows.sort((a, b) => newestFirst(a[newestFirstBy], b[newestFirstBy]) || newestFirst(a.created_at, b.created_at));
+    return { data: rows, error: null };
+}
+
 const attendanceDayKey = (day: { employeeId: string; date: string }) => `${day.employeeId}|${day.date.slice(0, 10)}`;
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -280,6 +316,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [entitlements, setEntitlements] = useState<Entitlements>(EARLY_ACCESS_ENTITLEMENTS);
     const [dataLoadedAt, setDataLoadedAt] = useState<Date | null>(null);
     const [dataLoadFailed, setDataLoadFailed] = useState(false);
+    const [balancesLoadedAt, setBalancesLoadedAt] = useState<Date | null>(null);
+    const [balancesLoadFailed, setBalancesLoadFailed] = useState(false);
+    const balancesStatus: BalancesStatus = balancesLoadedAt
+        ? (balancesLoadFailed ? 'stale' : 'ready')
+        : (balancesLoadFailed ? 'failed' : 'loading');
 
     function setAttendance(next: Attendance[] | ((prev: Attendance[]) => Attendance[])) {
         attendanceRef.current = typeof next === 'function' ? next(attendanceRef.current) : next;
@@ -327,17 +368,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         let results;
         try {
             results = await Promise.all([
-            supabase.from('employees').select('*').order('created_at', { ascending: false }),
-            supabase.from('sites').select('*').order('created_at', { ascending: false }),
-            supabase.from('attendance').select('*').order('date', { ascending: false }),
-            supabase.from('payments').select('*').order('date', { ascending: false }),
-            supabase.from('expenses').select('*').order('date', { ascending: false }),
-            supabase.from('materials').select('*').order('created_at', { ascending: false }),
-            supabase.from('material_transactions').select('*').order('date', { ascending: false })
+                fetchAllRows('employees', 'created_at'),
+                fetchAllRows('sites', 'created_at'),
+                fetchAllRows('attendance', 'date'),
+                fetchAllRows('payments', 'date'),
+                fetchAllRows('expenses', 'date'),
+                fetchAllRows('materials', 'created_at'),
+                fetchAllRows('material_transactions', 'date')
             ]);
         } catch (err) {
             console.error('Error loading data:', err);
             setDataLoadFailed(true);
+            setBalancesLoadFailed(true);
             return false;
         }
 
@@ -378,6 +420,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (matTxnData) {
             setMaterialTransactions(matTxnData.map(mapMaterialTransactionRow));
         }
+
+        const balancesLoaded = Boolean(empData && attData && payData);
+        setBalancesLoadFailed(!balancesLoaded);
+        if (balancesLoaded) setBalancesLoadedAt(new Date());
 
         const failed = results.filter((result) => result.error);
         if (failed.length > 0) {
@@ -433,6 +479,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setEntitlements(EARLY_ACCESS_ENTITLEMENTS);
                 setDataLoadedAt(null);
                 setDataLoadFailed(false);
+                setBalancesLoadedAt(null);
+                setBalancesLoadFailed(false);
             }
             setIsLoading(false);
         };
@@ -1413,7 +1461,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return (
         <AppContext.Provider value={{
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
-            dataLoadedAt, dataLoadFailed, reloadData,
+            dataLoadedAt, dataLoadFailed, balancesStatus, balancesLoadedAt, reloadData,
             entitlements, refreshEntitlements,
             addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,

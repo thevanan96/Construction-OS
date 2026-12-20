@@ -5,8 +5,10 @@ import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useApp } from '@/lib/store';
 import { ArrowLeft, Download, Printer } from 'lucide-react';
-import { getCurrentMonthRange } from '@/lib/dateUtils';
-import { calculateAttendanceSegmentCosts } from '@/lib/salary';
+import { BalancesNotice } from '@/components/BalancesNotice';
+import { getBalanceState, getWorkerBalance } from '@/lib/balances';
+import { formatDisplayDate, getCurrentMonthRange, getSriLankaDate } from '@/lib/dateUtils';
+import { calculateAttendanceRecordsEarnings, calculateAttendanceSegmentCosts } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -24,10 +26,13 @@ const formatPaymentType = (type?: string) => {
     return 'Salary';
 };
 
+/** "- Rs. 30,000" for money taken off, "Rs. 30,000" for money added. */
+const formatSigned = (amount: number) => `${amount < 0 ? '- ' : ''}${formatCurrency(Math.abs(amount))}`;
+
 export default function PayslipPage() {
     const { employeeId } = useParams<{ employeeId: string }>();
     const searchParams = useSearchParams();
-    const { employees, attendance, payments, sites, user, isLoading } = useApp();
+    const { employees, attendance, payments, sites, user, isLoading, balancesStatus } = useApp();
 
     const defaultRange = getCurrentMonthRange();
     const [start, setStart] = useState(searchParams.get('start') || defaultRange.start);
@@ -36,6 +41,21 @@ export default function PayslipPage() {
     const employee = employees.find(e => e.id === employeeId);
 
     if (isLoading) return null;
+
+    // A payslip built from missing records would show the wrong amount, so don't build one.
+    if (balancesStatus === 'failed' || balancesStatus === 'loading') {
+        return (
+            <div className="shell payslip-page">
+                <div className="payslip-toolbar no-print">
+                    <Link href="/salary" className="btn btn-outline">
+                        <ArrowLeft size={18} />
+                        Back
+                    </Link>
+                </div>
+                <BalancesNotice />
+            </div>
+        );
+    }
 
     if (!employee) {
         return (
@@ -59,14 +79,34 @@ export default function PayslipPage() {
     );
     const segmentCosts = calculateAttendanceSegmentCosts(employee, periodAttendance)
         .sort((a, b) => a.record.date.localeCompare(b.record.date));
-    const totalEarned = segmentCosts.reduce((sum, s) => sum + s.cost, 0);
+    const totalEarned = calculateAttendanceRecordsEarnings(employee, periodAttendance);
     const totalHours = segmentCosts.reduce((sum, s) => sum + s.hours, 0);
 
     const periodPayments = payments
         .filter(p => p.employeeId === employee.id && p.date >= start && p.date <= end)
         .sort((a, b) => a.date.localeCompare(b.date));
     const totalPaid = periodPayments.reduce((sum, p) => sum + p.amount, 0);
-    const balance = totalEarned - totalPaid;
+
+    // The amount owed covers all records, like the Dashboard and Payments. The lines below show how
+    // this period leads to it: owed from before + earned - paid + anything after the period.
+    const { balance, state: balanceState } = getWorkerBalance(employee, attendance, payments);
+    const broughtForward = start
+        ? getWorkerBalance(employee, attendance.filter(a => a.date < start), payments.filter(p => p.date < start)).balance
+        : 0;
+    const afterPeriod = balance - (broughtForward + totalEarned - totalPaid);
+    const hasAmount = (amount: number) => getBalanceState(amount) !== 'settled';
+    const balanceLabel = `${balanceState === 'owed' ? 'Balance Due' : 'Settled Balance'} on ${formatDisplayDate(getSriLankaDate())}`;
+    const balanceValue = formatCurrency(balanceState === 'settled' ? 0 : balance);
+    const summaryLines: [string, string][] = [
+        ...(hasAmount(broughtForward)
+            ? [[broughtForward > 0 ? 'Owed from before this period' : 'Paid ahead before this period', formatSigned(broughtForward)] as [string, string]]
+            : []),
+        [`Earned in this period (${totalHours.toFixed(1)} hours)`, formatSigned(totalEarned)],
+        ['Paid in this period', formatSigned(-totalPaid)],
+        ...(hasAmount(afterPeriod)
+            ? [['Work and payments after this period', formatSigned(afterPeriod)] as [string, string]]
+            : []),
+    ];
 
     const handleDownloadPDF = () => {
         const doc = new jsPDF();
@@ -126,25 +166,26 @@ export default function PayslipPage() {
         });
 
         y = withFinalY(doc) + 14;
+        const summaryHeight = 8 + (summaryLines.length + 1) * 7;
+        if (y + summaryHeight > doc.internal.pageSize.getHeight() - PDF_MARGIN_X) {
+            doc.addPage();
+            y = 20;
+        }
         doc.setDrawColor(15, 23, 42);
         doc.line(PDF_MARGIN_X, y, PDF_PAGE_RIGHT, y);
         y += 8;
 
-        const summaryItems: [string, string][] = [
-            ['Total Hours', totalHours.toFixed(1)],
-            ['Total Earned', formatCurrency(totalEarned)],
-            ['Total Paid', formatCurrency(totalPaid)],
-            [balance > 0 ? 'Balance Due' : 'Settled Balance', formatCurrency(balance)],
-        ];
-        const colWidth = (PDF_PAGE_RIGHT - PDF_MARGIN_X) / summaryItems.length;
         doc.setFontSize(10);
-        summaryItems.forEach(([label, value], i) => {
-            const x = PDF_MARGIN_X + i * colWidth;
-            doc.setFont('helvetica', 'normal');
-            doc.text(label, x, y);
-            doc.setFont('helvetica', 'bold');
-            doc.text(value, x, y + 6);
+        doc.setFont('helvetica', 'normal');
+        summaryLines.forEach(([label, value]) => {
+            doc.text(label, PDF_MARGIN_X, y);
+            doc.text(value, PDF_PAGE_RIGHT, y, { align: 'right' });
+            y += 7;
         });
+        doc.setFontSize(12);
+        doc.setFont('helvetica', 'bold');
+        doc.text(balanceLabel, PDF_MARGIN_X, y);
+        doc.text(balanceValue, PDF_PAGE_RIGHT, y, { align: 'right' });
 
         doc.save(`payslip_${employee.name.replace(/\s+/g, '-')}_${start}_to_${end}.pdf`);
     };
@@ -173,6 +214,8 @@ export default function PayslipPage() {
                     </button>
                 </div>
             </div>
+
+            <BalancesNotice />
 
             <div className="payslip-document">
                 <div className="payslip-header">
@@ -269,24 +312,18 @@ export default function PayslipPage() {
                     </div>
                 </div>
 
-                <div className="payslip-summary">
-                    <div>
-                        <span>Total Hours</span>
-                        <strong>{totalHours.toFixed(1)}</strong>
-                    </div>
-                    <div>
-                        <span>Total Earned</span>
-                        <strong>{formatCurrency(totalEarned)}</strong>
-                    </div>
-                    <div>
-                        <span>Total Paid</span>
-                        <strong>{formatCurrency(totalPaid)}</strong>
-                    </div>
+                <dl className="payslip-summary">
+                    {summaryLines.map(([label, value]) => (
+                        <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>{value}</dd>
+                        </div>
+                    ))}
                     <div className="payslip-summary-balance">
-                        <span>{balance > 0 ? 'Balance Due' : 'Settled Balance'}</span>
-                        <strong>{formatCurrency(balance)}</strong>
+                        <dt>{balanceLabel}</dt>
+                        <dd>{balanceValue}</dd>
                     </div>
-                </div>
+                </dl>
             </div>
         </div>
     );

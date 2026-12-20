@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from '@/lib/store';
 import { AlertTriangle, CalendarCheck, CheckCircle2, ChevronDown, HandCoins, Receipt, RefreshCw, UserPlus, Users, Wallet } from 'lucide-react';
-import { calculateAttendanceRecordsEarnings, getAttendanceHours } from '@/lib/salary';
+import { getBalanceTotals, getWorkerBalance } from '@/lib/balances';
+import { getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
 import { getSriLankaDate } from '@/lib/dateUtils';
 
@@ -69,29 +70,10 @@ export default function DashboardPage() {
   const attendanceCompletion = activeEmployeeRecords.length
     ? Math.round((markedToday / activeEmployeeRecords.length) * 100)
     : 0;
-  // Per-worker balances, worked out the same way as the Payments page (earned − paid).
-  const workerBalances = employees.map((employee) => {
-    const earned = calculateAttendanceRecordsEarnings(
-      employee,
-      attendance.filter((record) => record.employeeId === employee.id),
-    );
-    const paid = payments
-      .filter((payment) => payment.employeeId === employee.id)
-      .reduce((sum, payment) => sum + payment.amount, 0);
-    return { employee, earned, paid, balance: earned - paid };
-  });
+  const workerBalances = employees.map((employee) => getWorkerBalance(employee, attendance, payments));
   const totalEarnings = workerBalances.reduce((sum, item) => sum + item.earned, 0);
   const totalPaid = workerBalances.reduce((sum, item) => sum + item.paid, 0);
-  const workersOwed = workerBalances
-    .filter((item) => item.balance > 0.5)
-    .sort((a, b) => b.balance - a.balance);
-  const workersPaidAhead = workerBalances
-    .filter((item) => item.balance < -0.5)
-    .sort((a, b) => a.balance - b.balance);
-  // Money you still owe workers — overpaid workers no longer cancel this out.
-  const youOwe = workersOwed.reduce((sum, item) => sum + item.balance, 0);
-  // Paid out ahead of work done (e.g. advances not yet worked off).
-  const paidAhead = workersPaidAhead.reduce((sum, item) => sum - item.balance, 0);
+  const { workersOwed, workersPaidAhead, youOwe, paidAhead } = getBalanceTotals(workerBalances);
 
   const lowStockMaterials = materials.filter((material) => {
     const onHand = materialTransactions

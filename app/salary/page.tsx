@@ -5,12 +5,14 @@ import Link from 'next/link';
 import { useApp } from '@/lib/store';
 import { usePlan } from '@/lib/usePlan';
 import { PlanNotice } from '@/components/PlanNotice';
+import { BalancesNotice } from '@/components/BalancesNotice';
 import { Modal } from '@/components/Modal';
 import { confirmDialog, toast } from '@/lib/feedback';
 import { AlertTriangle, BadgeDollarSign, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FileText, Loader2, Paperclip, Pencil, Receipt, Search, Timer, Trash2, Wallet, X } from 'lucide-react';
 import { formatDisplayDate, getCurrentMonthRange, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
 import { Employee } from '@/lib/types';
-import { calculateAttendanceRecordsEarnings, calculateAttendanceSegmentCosts, getAttendanceHours } from '@/lib/salary';
+import { getBalanceTotals, getWorkerBalance } from '@/lib/balances';
+import { calculateAttendanceSegmentCosts, getAttendanceHours } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
 import { getAttachmentSignedUrl, removeAttachment, uploadAttachment, validateAttachmentFile } from '@/lib/storage';
 import { AttachmentImage } from '@/components/AttachmentImage';
@@ -23,7 +25,10 @@ const formatPaymentType = (type?: string) => {
 };
 
 export default function SalaryPage() {
-    const { employees, attendance, payments, user, addPayment, updatePayment, deletePayment, sites } = useApp();
+    const { employees, attendance, payments, user, addPayment, updatePayment, deletePayment, sites, balancesStatus } = useApp();
+    // Without every pay record, the amounts owed would be wrong, so none are shown and Pay is off.
+    const balancesKnown = balancesStatus === 'ready' || balancesStatus === 'stale';
+    const showAmount = (amount: number) => balancesKnown ? formatCurrency(amount) : '—';
     const { guardFeature } = usePlan();
     const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
     const [viewDetailsEmployee, setViewDetailsEmployee] = useState<string | null>(null);
@@ -110,24 +115,14 @@ export default function SalaryPage() {
 
     // Calculation Logic
     const getFinancials = (employee: Employee) => {
-        // ... (existing logic)
-        // 1. Calculate Earned
+        const worker = getWorkerBalance(employee, attendance, payments);
         const empAttendance = attendance.filter(a => a.employeeId === employee.id);
-        let totalEarned = 0;
-        let totalHours = 0;
-
-        totalEarned = calculateAttendanceRecordsEarnings(employee, empAttendance);
-        totalHours = empAttendance.reduce((sum, record) => sum + getAttendanceHours(record), 0);
-
-        // 2. Calculate Paid
-        const empPayments = payments.filter(p => p.employeeId === employee.id);
-        const totalPaid = empPayments.reduce((acc, curr) => acc + curr.amount, 0);
 
         return {
-            totalEarned,
-            totalPaid,
-            balance: totalEarned - totalPaid,
-            totalHours,
+            ...worker,
+            totalEarned: worker.earned,
+            totalPaid: worker.paid,
+            totalHours: empAttendance.reduce((sum, record) => sum + getAttendanceHours(record), 0),
             daysPresent: new Set(empAttendance.filter(a => getAttendanceHours(a) > 0).map(a => a.date)).size,
         };
     };
@@ -140,7 +135,7 @@ export default function SalaryPage() {
 
     const handlePay = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!selectedEmployee || !payAmount) return;
+        if (!selectedEmployee || !payAmount || !balancesKnown) return;
 
         const amount = Number(payAmount);
         const employeeName = employees.find(emp => emp.id === selectedEmployee)?.name;
@@ -187,10 +182,12 @@ export default function SalaryPage() {
             employee.role.toLowerCase().includes(searchTerm.toLowerCase()) ||
             (employee.nic && employee.nic.toLowerCase().includes(searchTerm.toLowerCase()))
         )
-        .sort((a, b) => b.financials.balance - a.financials.balance);
+        .sort((a, b) => balancesKnown
+            ? b.financials.balance - a.financials.balance
+            : a.employee.name.localeCompare(b.employee.name));
     const totalEarnedAll = employeeFinancials.reduce((sum, item) => sum + item.financials.totalEarned, 0);
     const totalPaidAll = employeeFinancials.reduce((sum, item) => sum + item.financials.totalPaid, 0);
-    const totalBalanceAll = employeeFinancials.reduce((sum, item) => sum + item.financials.balance, 0);
+    const { workersOwed, workersPaidAhead, youOwe, paidAhead } = getBalanceTotals(employeeFinancials.map(item => item.financials));
 
     const handleExportLedgerCSV = () => {
         if (!guardFeature('exports')) return;
@@ -250,11 +247,13 @@ export default function SalaryPage() {
                 </div>
             </div>
 
+            <BalancesNotice />
+
             <div className="insight-strip">
                 <div className="insight-card">
                     <div>
                         <span>Total Earned</span>
-                        <strong>{formatCurrency(totalEarnedAll)}</strong>
+                        <strong>{showAmount(totalEarnedAll)}</strong>
                     </div>
                     <div className="soft-icon info">
                         <BadgeDollarSign size={20} />
@@ -263,7 +262,7 @@ export default function SalaryPage() {
                 <div className="insight-card">
                     <div>
                         <span>Paid All Time</span>
-                        <strong>{formatCurrency(totalPaidAll)}</strong>
+                        <strong>{showAmount(totalPaidAll)}</strong>
                     </div>
                     <div className="soft-icon">
                         <Wallet size={20} />
@@ -272,7 +271,13 @@ export default function SalaryPage() {
                 <div className="insight-card">
                     <div>
                         <span>Balance Due</span>
-                        <strong>{formatCurrency(totalBalanceAll)}</strong>
+                        <strong>{showAmount(youOwe)}</strong>
+                        {balancesKnown && (
+                            <p className="insight-card-note">
+                                {workersOwed.length} {workersOwed.length === 1 ? 'worker' : 'workers'}
+                                {workersPaidAhead.length > 0 && `. ${formatCurrency(paidAhead)} paid ahead to ${workersPaidAhead.length === 1 ? '1 other' : `${workersPaidAhead.length} others`}`}
+                            </p>
+                        )}
                     </div>
                     <div className="soft-icon danger">
                         <AlertTriangle size={20} />
@@ -281,7 +286,7 @@ export default function SalaryPage() {
                 <div className="insight-card">
                     <div>
                         <span>Paid Today</span>
-                        <strong>{formatCurrency(totalPaidToday)}</strong>
+                        <strong>{showAmount(totalPaidToday)}</strong>
                     </div>
                     <div className="soft-icon primary">
                         <Timer size={20} />
@@ -301,7 +306,7 @@ export default function SalaryPage() {
                         {isPaymentLogOpen ? <ChevronUp size={20} className="text-blue-700" /> : <ChevronDown size={20} className="text-blue-700" />}
                     </div>
                     <div className="flex items-center gap-3">
-                        {todaysPayments.length > 0 && (
+                        {balancesKnown && todaysPayments.length > 0 && (
                             <button
                                 type="button"
                                 className="btn btn-outline btn-sm"
@@ -311,13 +316,15 @@ export default function SalaryPage() {
                                 Export CSV
                             </button>
                         )}
-                        <span className="text-2xl font-bold text-blue-700">{formatCurrency(totalPaidToday)}</span>
+                        <span className="text-2xl font-bold text-blue-700">{showAmount(totalPaidToday)}</span>
                     </div>
                 </div>
 
                 {isPaymentLogOpen && (
                     <div className="mt-4">
-                        {todaysPayments.length > 0 ? (
+                        {!balancesKnown ? (
+                            <p className="text-sm text-blue-900">Payments haven&apos;t loaded.</p>
+                        ) : todaysPayments.length > 0 ? (
                             <div className="bg-white rounded-lg border border-blue-100 overflow-hidden">
                                 <table className="w-full text-sm text-left">
                                     <thead className="bg-blue-50/50 text-blue-900">
@@ -369,7 +376,7 @@ export default function SalaryPage() {
                 <div className="workbench-header">
                     <div>
                         <h2 className="workbench-title">Payment Workbench</h2>
-                        <p className="workbench-meta">Highest balances appear first. Showing {filteredFinancials.length} of {employees.length} employees.</p>
+                        <p className="workbench-meta">{balancesKnown ? 'Highest balances appear first. ' : ''}Showing {filteredFinancials.length} of {employees.length} employees.</p>
                     </div>
                     <div className="flex items-center gap-3">
                         <div className="search-box payments-search-box">
@@ -386,7 +393,7 @@ export default function SalaryPage() {
                             type="button"
                             className="btn btn-outline btn-sm"
                             onClick={handleExportLedgerCSV}
-                            disabled={filteredFinancials.length === 0}
+                            disabled={filteredFinancials.length === 0 || !balancesKnown}
                         >
                             <Download size={16} />
                             Export CSV
@@ -398,8 +405,8 @@ export default function SalaryPage() {
                 <div className="empty-state">
                     <div>
                         <BadgeDollarSign size={44} className="mx-auto" />
-                        <h3>No employees yet</h3>
-                        <p>Add employees before recording payments.</p>
+                        <h3>{balancesKnown ? 'No employees yet' : "Workers haven't loaded"}</h3>
+                        <p>{balancesKnown ? 'Add employees before recording payments.' : 'They will show here once they load.'}</p>
                     </div>
                 </div>
             ) : (
@@ -414,9 +421,9 @@ export default function SalaryPage() {
                 ) : (
                 <div className="salary-grid">
                     {filteredFinancials.map(({ employee: emp, financials }) => {
-                        const { totalEarned, totalPaid, balance, totalHours } = financials;
+                        const { totalEarned, totalPaid, balance, totalHours, state } = financials;
                         return (
-                            <div key={emp.id} className={`card card-interactive salary-card payment-card ${balance > 0 ? 'payment-card-due' : 'payment-card-settled'}`}>
+                            <div key={emp.id} className={`card card-interactive salary-card payment-card ${!balancesKnown ? '' : state === 'owed' ? 'payment-card-due' : 'payment-card-settled'}`}>
                                 <div className="salary-card-top">
                                     <div className="employee-cell">
                                         <AttachmentImage
@@ -435,27 +442,27 @@ export default function SalaryPage() {
                                 </div>
 
                                 <div className="salary-balance">
-                                    <span className="metric-label">{balance > 0 ? 'Balance Due' : 'Settled Balance'}</span>
-                                    <strong className={balance > 0 ? 'text-danger' : ''}>
-                                        {formatCurrency(balance)}
+                                    <span className="metric-label">{!balancesKnown || state === 'owed' ? 'Balance Due' : 'Settled Balance'}</span>
+                                    <strong className={balancesKnown && state === 'owed' ? 'text-danger' : ''}>
+                                        {showAmount(state === 'settled' ? 0 : balance)}
                                     </strong>
                                     <p className="payment-card-note">
-                                        {balance > 0 ? 'Payment recommended' : 'No outstanding balance'}
+                                        {!balancesKnown ? 'Not loaded' : state === 'owed' ? 'Payment recommended' : 'No outstanding balance'}
                                     </p>
                                 </div>
 
                                 <div className="financial-grid">
                                     <div className="financial-tile">
                                         <span>Hours</span>
-                                        <strong>{totalHours.toFixed(1)}</strong>
+                                        <strong>{balancesKnown ? totalHours.toFixed(1) : '—'}</strong>
                                     </div>
                                     <div className="financial-tile">
                                         <span>Earned</span>
-                                        <strong>{formatCurrency(totalEarned)}</strong>
+                                        <strong>{showAmount(totalEarned)}</strong>
                                     </div>
                                     <div className="financial-tile">
                                         <span>Paid</span>
-                                        <strong className="text-success">{formatCurrency(totalPaid)}</strong>
+                                        <strong className="text-success">{showAmount(totalPaid)}</strong>
                                     </div>
                                 </div>
 
@@ -463,6 +470,7 @@ export default function SalaryPage() {
                                     <button
                                         onClick={() => setViewDetailsEmployee(emp.id)}
                                         className="btn btn-outline"
+                                        disabled={!balancesKnown}
                                     >
                                         <FileText size={18} />
                                         Details
@@ -477,6 +485,7 @@ export default function SalaryPage() {
                                     <button
                                         onClick={() => setSelectedEmployee(emp.id)}
                                         className="btn btn-primary"
+                                        disabled={!balancesKnown}
                                     >
                                         <BadgeDollarSign size={18} />
                                         Pay
@@ -652,7 +661,7 @@ export default function SalaryPage() {
                                 type="button"
                                 className="btn btn-outline btn-sm btn-block mt-4"
                                 onClick={() => setPayAmount(Math.max(0, getFinancials(activeEmployee).balance).toString())}
-                                disabled={getFinancials(activeEmployee).balance <= 0}
+                                disabled={getFinancials(activeEmployee).state !== 'owed'}
                             >
                                 Fill Full Balance
                             </button>

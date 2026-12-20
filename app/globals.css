@@ -5323,6 +5323,13 @@ a.dashboard-attention-row:hover {
     #fff;
 }
 
+.insight-card .insight-card-note {
+  margin: 4px 0 0;
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
 .payment-card-note {
   margin-top: 4px;
   color: var(--color-text-muted);
@@ -5998,37 +6005,38 @@ a.dashboard-attention-row:hover {
 }
 
 .payslip-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  padding-top: 20px;
+  margin: 0;
+  padding-top: 16px;
   border-top: 2px solid var(--color-dark);
+  break-inside: avoid;
 }
 
 .payslip-summary > div {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 6px 0;
 }
 
-.payslip-summary span {
-  color: var(--color-text-muted);
-  font-size: 0.85rem;
+.payslip-summary dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.payslip-summary strong {
-  font-size: 1.1rem;
+.payslip-summary .payslip-summary-balance {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-dark);
+  font-size: 1.25rem;
+  font-weight: 800;
 }
 
-.payslip-summary-balance strong {
-  color: var(--color-primary);
-  font-size: 1.4rem;
-}
-
-@media (max-width: 640px) {
-  .payslip-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.payslip-summary .payslip-summary-balance dd {
+  font-weight: 800;
 }
 
 @media print {
