@@ -7,29 +7,50 @@ import { Modal } from '@/components/Modal';
 import { PaymentDateField } from '@/components/PaymentDateField';
 import { getBalanceState } from '@/lib/balances';
 import { formatCurrency } from '@/lib/currency';
-import { getSriLankaDate } from '@/lib/dateUtils';
+import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 import { confirmDialog } from '@/lib/feedback';
 import { balanceToText, getAmountError, getPaymentDateError, parseRupees } from '@/lib/paymentInput';
-import { discardReceipt, RECEIPT_FILE_TYPES, uploadReceipt } from '@/lib/receipts';
+import { discardReceipt, openReceipt, RECEIPT_FILE_TYPES, uploadReceipt } from '@/lib/receipts';
+import type { Payment } from '@/lib/types';
+
+type PaymentType = NonNullable<Payment['type']>;
+
+export interface PaymentValues {
+    amount: number;
+    date: string;
+    type: PaymentType;
+    notes: string;
+    receiptPath?: string;
+}
 
 interface PayModalProps {
     employeeName: string;
+    /** What the worker is owed now. */
     balance: number;
     initialDate: string;
     userId: string;
-    onPay: (payment: { amount: number; date: string; receiptPath?: string }) => void;
+    /** The payment to edit. Leave out to record a new one. */
+    payment?: Payment;
+    /** Resolves to false when nothing was saved and the window should stay open. The parent closes it otherwise. */
+    onSave: (values: PaymentValues) => Promise<boolean>;
     onClose: () => void;
 }
 
 /**
- * The window for recording one payment. Mount a new one for each worker, so an amount
+ * The window for recording or editing one payment. Mount a new one each time, so an amount
  * or a receipt can never carry over to the next.
  */
-export function PayModal({ employeeName, balance, initialDate, userId, onPay, onClose }: PayModalProps) {
+export function PayModal({ employeeName, balance: currentBalance, initialDate, userId, payment, onSave, onClose }: PayModalProps) {
     const id = useId();
-    const [amountText, setAmountText] = useState('');
-    const [date, setDate] = useState(initialDate);
-    const [receiptPath, setReceiptPath] = useState<string | undefined>(undefined);
+    const [initialAmountText] = useState(payment ? payment.amount.toLocaleString('en-US') : '');
+    const [amountText, setAmountText] = useState(initialAmountText);
+    const [date, setDate] = useState(payment ? payment.date.split('T')[0] : initialDate);
+    const [type, setType] = useState<PaymentType>(payment?.type ?? 'salary');
+    const [notes, setNotes] = useState(payment?.notes ?? '');
+    const [receiptPath, setReceiptPath] = useState(payment?.receiptPath);
+    // The balance before this payment. Kept from when the window opened, as saving changes the current one.
+    const [balance] = useState(currentBalance + (payment?.amount ?? 0));
+    const [isSaving, setIsSaving] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
     const [showErrors, setShowErrors] = useState(false);
     const amountRef = useRef<HTMLInputElement>(null);
@@ -46,8 +67,10 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
     }, []);
 
     const today = getSriLankaDate();
-    const amount = parseRupees(amountText);
-    const amountError = getAmountError(amountText);
+    // An old payment may have cents: leaving its amount as it was is fine.
+    const isAmountUnchanged = payment !== undefined && payment.amount >= 1 && amountText === initialAmountText;
+    const amount = isAmountUnchanged ? payment.amount : parseRupees(amountText);
+    const amountError = isAmountUnchanged ? '' : getAmountError(amountText);
     const dateError = getPaymentDateError(date, today);
     const isOwed = getBalanceState(balance) === 'owed';
     const extra = amount === null ? 0 : amount - Math.max(0, balance);
@@ -55,8 +78,14 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
     // Say a typing mistake straight away, but wait for Confirm before asking for an empty amount.
     const visibleAmountError = showErrors || amountText.trim() ? amountError : '';
 
+    /** Delete a receipt uploaded here but not saved. The payment's saved receipt is left alone. */
+    const discardUnsavedReceipt = () => {
+        if (receiptPath !== payment?.receiptPath) discardReceipt(receiptPath);
+    };
+
     const handleClose = () => {
-        discardReceipt(receiptPath);
+        if (isSaving) return;
+        discardUnsavedReceipt();
         onClose();
     };
 
@@ -74,7 +103,7 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
         }
         setIsUploading(false);
         if (!path) return;
-        discardReceipt(receiptPath);
+        discardUnsavedReceipt();
         setReceiptPath(path);
     };
 
@@ -93,14 +122,15 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
         }
 
         isSubmittingRef.current = true;
-        if (isOverpaying) {
+        // Editing asks only when the amount goes up, not for fixing a date on a payment that was already too much.
+        if (isOverpaying && amount > (payment?.amount ?? 0)) {
             const confirmed = await confirmDialog({
-                title: `Pay ${employeeName} ${formatCurrency(amount)}?`,
+                title: payment ? `Change this payment to ${formatCurrency(amount)}?` : `Pay ${employeeName} ${formatCurrency(amount)}?`,
                 message: [
-                    isOwed ? `The Balance Due is ${formatCurrency(balance)}.` : `${employeeName} has no Balance Due.`,
+                    isOwed ? `The Balance Due ${payment ? 'before this payment was' : 'is'} ${formatCurrency(balance)}.` : `${employeeName} has no Balance Due.`,
                     `This is ${formatCurrency(extra)} more. The extra will come off future wages.`,
                 ].join('\n'),
-                confirmLabel: `Pay ${formatCurrency(amount)}`,
+                confirmLabel: payment ? 'Save Changes' : `Pay ${formatCurrency(amount)}`,
                 focusCancel: true,
             });
             if (!confirmed) {
@@ -109,16 +139,20 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
                 return;
             }
         }
-        onPay({ amount, date, receiptPath });
-        onClose();
+        setIsSaving(true);
+        const isDone = await onSave({ amount, date, type, notes: notes.trim(), receiptPath });
+        if (isDone || !isOpenRef.current) return;
+        // Not saved: keep what was typed.
+        isSubmittingRef.current = false;
+        setIsSaving(false);
     };
 
     return (
-        <Modal onClose={handleClose} className="max-w-sm">
+        <Modal onClose={handleClose} className={payment ? 'pay-edit-modal' : 'max-w-sm'}>
             <div className="modal-header">
                 <div>
-                    <h3 className="modal-title">Pay {employeeName}</h3>
-                    <p className="modal-subtitle">Record a salary payment.</p>
+                    <h3 className="modal-title">{payment ? `Edit Payment to ${employeeName}` : `Pay ${employeeName}`}</h3>
+                    {payment && <p className="modal-subtitle">Saved as {formatCurrency(payment.amount)} on {formatDisplayDate(payment.date.split('T')[0])}.</p>}
                 </div>
                 <button onClick={handleClose} className="icon-button" type="button" aria-label="Close">
                     <X size={20} />
@@ -126,13 +160,13 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
             </div>
 
             <div className="payment-modal-balance">
-                <div className="flex justify-between mb-1">
-                    <span className="pay-balance-label">{isOwed || balance >= 0 ? 'Balance Due:' : 'Settled Balance:'}</span>
-                    <span className="font-bold">{formatCurrency(balance)}</span>
-                </div>
+                <span>
+                    <span className="pay-balance-label">{isOwed || balance >= 0 ? 'Balance Due' : 'Settled Balance'}{payment && ' before this'}: </span>
+                    <strong>{formatCurrency(balance)}</strong>
+                </span>
                 <button
                     type="button"
-                    className="btn btn-outline btn-sm btn-block mt-4"
+                    className="btn btn-outline btn-sm"
                     onClick={() => {
                         setAmountText(balanceToText(balance));
                         amountRef.current?.focus();
@@ -144,6 +178,18 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
             </div>
 
             <form onSubmit={handleSubmit} noValidate>
+                <div className="pay-type">
+                    <span className="label" id={`${id}-type`}>Type</span>
+                    <div className="att-toggle" role="group" aria-labelledby={`${id}-type`}>
+                        {([['salary', 'Salary'], ['advance', 'Advance'], ['bonus', 'Bonus']] as const)
+                            // Bonus can't be chosen for new payments, but an old one keeps its type.
+                            .filter(([value]) => value !== 'bonus' || payment?.type === 'bonus')
+                            .map(([value, label]) => (
+                                <button key={value} type="button" aria-pressed={type === value} onClick={() => setType(value)}>{label}</button>
+                            ))}
+                    </div>
+                </div>
+
                 <div className="mb-4">
                     <label className="label" htmlFor={`${id}-amount`}>Amount to Pay (Rs.)</label>
                     {/* A text field, because number fields change when the mouse wheel turns over them. */}
@@ -170,6 +216,13 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
 
                 <PaymentDateField ref={dateRef} value={date} today={today} error={dateError} onChange={setDate} />
 
+                {payment && (
+                    <div className="mb-4">
+                        <label className="label" htmlFor={`${id}-notes`}>Notes</label>
+                        <input id={`${id}-notes`} type="text" className="input" value={notes} onChange={event => setNotes(event.target.value)} />
+                    </div>
+                )}
+
                 <div className="mb-4">
                     <span className="label" id={`${id}-receipt`}>Receipt (Optional)</span>
                     <div className="receipt-upload-row">
@@ -184,12 +237,19 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
                         </button>
                         {receiptPath && !isUploading && (
                             <>
-                                <span className="pay-receipt-ready">Receipt attached</span>
+                                {receiptPath === payment?.receiptPath ? (
+                                    <button type="button" className="receipt-attachment-link" onClick={() => openReceipt(receiptPath)}>
+                                        <Paperclip size={14} />
+                                        View receipt
+                                    </button>
+                                ) : (
+                                    <span className="pay-receipt-ready">Receipt attached</span>
+                                )}
                                 <button
                                     type="button"
                                     className="p-1 text-red-600 hover:bg-red-50 rounded"
                                     onClick={() => {
-                                        discardReceipt(receiptPath);
+                                        discardUnsavedReceipt();
                                         setReceiptPath(undefined);
                                     }}
                                     title="Remove receipt"
@@ -211,11 +271,11 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
                 </div>
 
                 <div className="flex justify-end gap-2">
-                    <button type="button" onClick={handleClose} className="btn btn-outline">
+                    <button type="button" onClick={handleClose} className="btn btn-outline" disabled={isSaving}>
                         Cancel
                     </button>
-                    <button type="submit" className="btn btn-primary" disabled={isUploading}>
-                        {isUploading ? 'Receipt uploading…' : 'Confirm Payment'}
+                    <button type="submit" className="btn btn-primary" disabled={isUploading || isSaving}>
+                        {isUploading ? 'Receipt uploading…' : isSaving ? 'Saving…' : payment ? 'Save Changes' : 'Confirm Payment'}
                     </button>
                 </div>
             </form>

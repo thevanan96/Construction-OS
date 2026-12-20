@@ -1721,6 +1721,73 @@ tbody tr:hover td {
 
 /* Dark text on #d97706: ≈6:1 (white was 3.2:1). */
 
+/* Balance and its button on one line, so the window fits short laptop screens. */
+.payment-modal-balance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pay-type {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+/* Editing has more fields, so they go side by side. */
+.pay-edit-modal form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+
+.pay-edit-modal form > :is(.pay-type, :last-child) {
+  grid-column: 1 / -1;
+}
+
+.pay-type .label {
+  margin-bottom: 0;
+}
+
+.pay-type button:focus-visible,
+.pay-item-actions button:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: 2px;
+}
+
+.pay-item-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.pay-item-actions button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.pay-item-actions button:hover {
+  background: #eff6ff;
+}
+
+.pay-item-actions .is-danger {
+  color: #b91c1c;
+}
+
+.pay-item-actions .is-danger:hover {
+  background: #fef2f2;
+}
+
 .pay-balance-label {
   color: #475569;
 }

@@ -28,6 +28,9 @@ export type AttendanceDay = { employeeId: string; date: string; records: Attenda
 /** 'offline' means kept in this browser until the connection is back. */
 export type SaveResult = 'saved' | 'offline' | 'failed';
 
+/** Give an id made with `newId()` to be able to undo the payment later. */
+export type NewPayment = Omit<Payment, 'id'> & { id?: string };
+
 /** A payment the server refused. It is not counted in any balance. */
 export type RefusedPayment = { id: string; payment: Payment; reason: string };
 
@@ -77,9 +80,9 @@ interface AppContextType {
     addAttendanceSegment: (record: Omit<Attendance, 'id'>) => Promise<SaveResult>;
     updateAttendanceSegment: (id: string, data: Partial<Attendance>) => Promise<SaveResult>;
     deleteAttendanceSegment: (id: string) => Promise<SaveResult>;
-    addPayment: (payment: Omit<Payment, 'id'>) => Promise<boolean>;
+    addPayment: (payment: NewPayment) => Promise<boolean>;
     /** Save several payments together, with one message for any that fail. Results are in the same order. */
-    addPayments: (payments: Omit<Payment, 'id'>[]) => Promise<SaveResult[]>;
+    addPayments: (payments: NewPayment[]) => Promise<SaveResult[]>;
     updatePayment: (id: string, data: Partial<Payment>) => Promise<SaveResult>;
     deletePayment: (id: string) => Promise<boolean>;
     addSite: (site: Omit<Site, 'id'>) => Promise<boolean>;
@@ -951,15 +954,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return change.result;
     };
 
-    const newPaymentOp = (data: Omit<Payment, 'id'>): PaymentOpInput => ({
+    const newPaymentOp = (data: NewPayment): PaymentOpInput => ({
         type: 'addPayment',
-        payment: { ...data, id: newId(), type: data.type || 'salary', notes: data.notes || '' }
+        payment: { ...data, id: data.id ?? newId(), type: data.type || 'salary', notes: data.notes || '' }
     });
 
-    const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> =>
+    const addPayment = async (data: NewPayment): Promise<boolean> =>
         await changePayment(newPaymentOp(data), "Couldn't add payment") === 'saved';
 
-    const addPayments = async (list: Omit<Payment, 'id'>[]): Promise<SaveResult[]> => {
+    const addPayments = async (list: NewPayment[]): Promise<SaveResult[]> => {
         const changes = await Promise.all(list.map(data => storeAndSendPayment(newPaymentOp(data))));
 
         if (changes.some(change => change.result === 'offline')) toast.paymentWaiting();

@@ -1,5 +1,5 @@
 import { toast } from './feedback';
-import { removeAttachment, uploadAttachment, validateAttachmentFile } from './storage';
+import { getAttachmentSignedUrl, removeAttachment, uploadAttachment, validateAttachmentFile } from './storage';
 
 export const RECEIPT_FILE_TYPES = 'image/jpeg,image/png,image/webp,application/pdf';
 
@@ -23,4 +23,19 @@ export async function uploadReceipt(file: File, userId: string): Promise<string 
 /** Delete a receipt file that no saved payment uses. */
 export function discardReceipt(path: string | undefined): void {
     if (path) removeAttachment('payment-receipts', path).catch(err => console.error('Error removing receipt:', err));
+}
+
+/** Show a saved receipt in a new tab. */
+export async function openReceipt(path: string): Promise<void> {
+    // Deliberately no noopener/noreferrer here: those make window.open() return null,
+    // and we need the reference below to navigate the tab once the signed URL resolves.
+    const newTab = window.open('', '_blank');
+    const url = await getAttachmentSignedUrl('payment-receipts', path);
+    if (url && newTab) {
+        newTab.opener = null;
+        newTab.location.href = url;
+    } else {
+        newTab?.close();
+        toast.error('Could not open receipt', { description: 'Please check your connection and try again.' });
+    }
 }
