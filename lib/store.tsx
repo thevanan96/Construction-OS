@@ -1,11 +1,12 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Employee, Attendance, AttendanceStatus, Expense, Payment, Site, Material, MaterialTransaction, User } from './types';
 import { useRouter } from 'next/navigation';
 import { supabase } from './supabase';
 import type { Session } from '@supabase/supabase-js';
-import { dequeue, enqueue, isNetworkFailure, loadQueue } from './offlineQueue';
+import { dequeue, dequeueAttendanceDay, enqueue, isNetworkFailure, loadQueue } from './offlineQueue';
+import { attendanceDayId, newId } from './attendanceIds';
 import { removeAttachment } from './storage';
 import { toast } from './feedback';
 import { planLimitFromError, reportWriteError, showLimitReached } from './limits';
@@ -16,6 +17,11 @@ type StoredRole = {
     dailyRate: number;
     rateHistory?: { rate: number; effectiveDate: string }[];
 };
+
+/** Everything recorded for one worker on one day. An empty list means "not marked". */
+export type AttendanceDay = { employeeId: string; date: string; records: Attendance[] };
+/** 'offline' means kept in this browser until the connection is back. */
+export type SaveResult = 'saved' | 'offline' | 'failed';
 
 interface AppContextType {
     employees: Employee[];
@@ -41,10 +47,13 @@ interface AppContextType {
     addEmployee: (employee: Omit<Employee, 'id'>) => Promise<boolean>;
     updateEmployee: (id: string, data: Partial<Employee>) => Promise<boolean>;
     deleteEmployee: (id: string) => Promise<boolean>;
-    markAttendance: (record: Omit<Attendance, 'id'>) => Promise<void>;
-    addAttendanceSegment: (record: Omit<Attendance, 'id'>) => Promise<void>;
-    updateAttendanceSegment: (id: string, data: Partial<Attendance>) => Promise<void>;
-    deleteAttendanceSegment: (id: string) => Promise<void>;
+    /** Replace whole worker-days. All days in one call must share the same date. */
+    saveAttendanceDays: (days: AttendanceDay[]) => Promise<SaveResult>;
+    /** Replace each worker's day with this one record. All records must share the same date. */
+    markAttendance: (records: Omit<Attendance, 'id'>[]) => Promise<SaveResult>;
+    addAttendanceSegment: (record: Omit<Attendance, 'id'>) => Promise<SaveResult>;
+    updateAttendanceSegment: (id: string, data: Partial<Attendance>) => Promise<SaveResult>;
+    deleteAttendanceSegment: (id: string) => Promise<SaveResult>;
     addPayment: (payment: Omit<Payment, 'id'>) => Promise<boolean>;
     updatePayment: (id: string, data: Partial<Payment>) => Promise<boolean>;
     deletePayment: (id: string) => Promise<boolean>;
@@ -242,12 +251,23 @@ function buildAttendanceUpdates(data: Partial<Attendance>): Record<string, unkno
     return updates;
 }
 
+const attendanceDayKey = (day: { employeeId: string; date: string }) => `${day.employeeId}|${day.date.slice(0, 10)}`;
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const [employees, setEmployees] = useState<Employee[]>([]);
-    const [attendance, setAttendance] = useState<Attendance[]>([]);
+    const [attendance, setAttendanceState] = useState<Attendance[]>([]);
+    // Always the newest attendance, so quick changes in a row build on each other.
+    const attendanceRef = useRef<Attendance[]>([]);
+    // Saves for the same worker and day run one after another, and only the newest one is written.
+    const dayChains = useRef(new Map<string, Promise<unknown>>());
+    const dayVersions = useRef(new Map<string, number>());
+    const daySettledAt = useRef(new Map<string, number>());
+    const changeCounter = useRef(0);
+    const isSyncing = useRef(false);
+    const syncAgain = useRef(false);
     const [payments, setPayments] = useState<Payment[]>([]);
     const [expenses, setExpenses] = useState<Expense[]>([]);
     const [materials, setMaterials] = useState<Material[]>([]);
@@ -260,6 +280,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [entitlements, setEntitlements] = useState<Entitlements>(EARLY_ACCESS_ENTITLEMENTS);
     const [dataLoadedAt, setDataLoadedAt] = useState<Date | null>(null);
     const [dataLoadFailed, setDataLoadFailed] = useState(false);
+
+    function setAttendance(next: Attendance[] | ((prev: Attendance[]) => Attendance[])) {
+        attendanceRef.current = typeof next === 'function' ? next(attendanceRef.current) : next;
+        setAttendanceState(attendanceRef.current);
+    }
+
+    function replaceLocalDays(days: AttendanceDay[]) {
+        const keys = new Set(days.map(attendanceDayKey));
+        setAttendance(prev => [...prev.filter(record => !keys.has(attendanceDayKey(record))), ...days.flatMap(day => day.records)]);
+    }
+
+    /** Use freshly loaded attendance, but keep days that changed on screen since the load began. */
+    function applyLoadedAttendance(loaded: Attendance[], loadStartedAt: number) {
+        const local = attendanceRef.current;
+        const keepKeys = new Set<string>();
+        for (const key of dayChains.current.keys()) keepKeys.add(key);
+        for (const [key, settledAt] of daySettledAt.current) if (settledAt > loadStartedAt) keepKeys.add(key);
+
+        setAttendance([
+            ...loaded.filter(record => !keepKeys.has(attendanceDayKey(record))),
+            ...local.filter(record => keepKeys.has(attendanceDayKey(record))),
+        ]);
+
+        // Days saved offline are not on the server yet.
+        const queuedDays = loadQueue().filter(op => op.type === 'saveAttendanceDay' && !keepKeys.has(attendanceDayKey(op))) as AttendanceDay[];
+        if (queuedDays.length > 0) replaceLocalDays(queuedDays);
+    }
 
     async function refreshEntitlements(): Promise<Entitlements> {
         const { data, error } = await supabase.rpc('my_entitlements');
@@ -275,6 +322,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     async function fetchData(): Promise<boolean> {
+        const loadStartedAt = changeCounter.current;
         // Parallel Fetch for Performance
         let results;
         try {
@@ -312,7 +360,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (attData) {
-            setAttendance(attData.map(mapAttendanceRow));
+            applyLoadedAttendance(attData.map(mapAttendanceRow), loadStartedAt);
         }
 
         if (payData) {
@@ -591,159 +639,135 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { data: inserted, error, status };
     };
 
-    const markAttendance = async (record: Omit<Attendance, 'id'>) => {
+    /** Run `task` once every earlier save for the same worker-days has finished. */
+    const runInOrder = <T,>(keys: string[], task: () => Promise<T>): Promise<T> => {
+        const earlier = keys.map(key => dayChains.current.get(key)).filter(Boolean);
+        const run = Promise.allSettled(earlier).then(task).finally(() => {
+            for (const key of keys) {
+                daySettledAt.current.set(key, ++changeCounter.current);
+                if (dayChains.current.get(key) === run) dayChains.current.delete(key);
+            }
+        });
+        keys.forEach(key => dayChains.current.set(key, run));
+        return run;
+    };
+
+    /** Make the server hold exactly these records for these worker-days. Safe to repeat. */
+    const writeAttendanceDays = async (days: AttendanceDay[]) => {
+        const records = days.flatMap(day => day.records);
+
+        // Save first and clean up second, so a failed save never loses what was there.
+        if (records.length > 0) {
+            const { error, status } = await supabase.from('attendance').upsert(records.map(record => ({
+                id: record.id,
+                user_id: user!.id,
+                employee_id: record.employeeId,
+                date: record.date,
+                created_at: record.createdAt || new Date().toISOString(),
+                status: record.status,
+                role: record.role || null,
+                site_id: record.site || null,
+                start_time: record.startTime || null,
+                end_time: record.endTime || null,
+                working_hours: record.workingHours ?? null
+            })), { onConflict: 'id' });
+            if (error) return { error, status };
+        }
+
+        let cleanup = supabase.from('attendance').delete()
+            .eq('date', days[0].date)
+            .in('employee_id', days.map(day => day.employeeId));
+        if (records.length > 0) cleanup = cleanup.not('id', 'in', `(${records.map(record => record.id).join(',')})`);
+        const { error, status } = await cleanup;
+        return { error, status };
+    };
+
+    /** After a refused save, show what the server really holds for these days. */
+    const reloadAttendanceDays = async (days: AttendanceDay[], fallback: Attendance[]) => {
+        const { data } = await supabase.from('attendance').select('*')
+            .eq('date', days[0].date)
+            .in('employee_id', days.map(day => day.employeeId));
+        const keys = new Set(days.map(attendanceDayKey));
+        const records = data ? (data as AttendanceRow[]).map(mapAttendanceRow) : fallback.filter(record => keys.has(attendanceDayKey(record)));
+        replaceLocalDays(days.map(day => ({ ...day, records: records.filter(record => record.employeeId === day.employeeId) })));
+    };
+
+    const saveAttendanceBatch = (days: AttendanceDay[]): Promise<SaveResult> => {
+        const version = ++changeCounter.current;
+        const isNewest = (day: AttendanceDay) => dayVersions.current.get(attendanceDayKey(day)) === version;
+        const before = attendanceRef.current;
+        days.forEach(day => dayVersions.current.set(attendanceDayKey(day), version));
+        replaceLocalDays(days);
+
+        return runInOrder(days.map(attendanceDayKey), async (): Promise<SaveResult> => {
+            const current = days.filter(isNewest);
+            if (current.length === 0) return 'saved'; // a later change to the same day saves instead
+
+            const { error, status } = await writeAttendanceDays(current);
+            if (!error) {
+                current.forEach(day => dequeueAttendanceDay(day.employeeId, day.date));
+                setPendingSyncCount(loadQueue().length);
+                return 'saved';
+            }
+
+            const unsaved = current.filter(isNewest);
+            if (unsaved.length === 0) return 'failed';
+            if (isNetworkFailure(status)) {
+                unsaved.forEach(day => enqueue({ type: 'saveAttendanceDay', ...day }));
+                setPendingSyncCount(loadQueue().length);
+                toast.savedOffline();
+                return 'offline';
+            }
+            console.error('Error saving attendance:', error);
+            reportWriteError("Couldn't save attendance", error);
+            await reloadAttendanceDays(unsaved, before);
+            return 'failed';
+        });
+    };
+
+    const saveAttendanceDays = async (days: AttendanceDay[]): Promise<SaveResult> => {
         if (!user) {
             toast.error('You appear to be logged out', { description: 'Please refresh the page and sign in again.' });
-            return;
+            return 'failed';
         }
+        if (days.length === 0) return 'saved';
 
-        const previousAttendance = [...attendance];
-        const tempId = 'temp-' + Math.random().toString(36).substr(2, 9);
-
-        // Replace every segment for this employee/date with one quick action record.
-        setAttendance(prev => {
-            const others = prev.filter(a => !(a.employeeId === record.employeeId && a.date === record.date));
-            return [...others, {
-                id: tempId,
-                employeeId: record.employeeId,
-                date: record.date,
-                createdAt: new Date().toISOString(),
-                status: record.status,
-                role: record.role,
-                site: record.site,
-                startTime: record.startTime,
-                endTime: record.endTime,
-                workingHours: record.workingHours
-            }];
-        });
-
-        const { error: deleteError, status: deleteStatus } = await supabase
-            .from('attendance')
-            .delete()
-            .eq('employee_id', record.employeeId)
-            .eq('date', record.date);
-
-        if (deleteError) {
-            if (isNetworkFailure(deleteStatus)) {
-                setPendingSyncCount(enqueue({ type: 'markAttendance', tempId, payload: record }).length);
-                toast.savedOffline();
-                return;
-            }
-            console.error('Error marking attendance:', deleteError);
-            reportWriteError("Couldn't mark attendance", deleteError);
-            setAttendance(previousAttendance);
-            return;
-        }
-
-        const { data: inserted, error: insertError, status: insertStatus } = await insertAttendanceSegment(record);
-
-        if (insertError) {
-            if (isNetworkFailure(insertStatus)) {
-                setPendingSyncCount(enqueue({ type: 'markAttendance', tempId, payload: record }).length);
-                toast.savedOffline();
-                return;
-            }
-            console.error('Error marking attendance:', insertError);
-            reportWriteError("Couldn't mark attendance", insertError);
-            setAttendance(previousAttendance);
-            return;
-        }
-
-        if (inserted) {
-            setAttendance(prev => prev.map(a => a.id === tempId ? mapAttendanceRow(inserted) : a));
-        }
+        // Batches keep the request address short for companies with many workers.
+        const batches: AttendanceDay[][] = [];
+        for (let i = 0; i < days.length; i += 50) batches.push(days.slice(i, i + 50));
+        const results = await Promise.all(batches.map(saveAttendanceBatch));
+        return results.find(result => result === 'failed') ?? results.find(result => result === 'offline') ?? 'saved';
     };
 
-    const addAttendanceSegment = async (record: Omit<Attendance, 'id'>) => {
-        if (!user) return;
+    const getDayRecords = (day: { employeeId: string; date: string }) =>
+        attendanceRef.current.filter(record => attendanceDayKey(record) === attendanceDayKey(day));
 
-        const previousAttendance = [...attendance];
-        const tempId = 'temp-' + Math.random().toString(36).substr(2, 9);
+    const markAttendance = (records: Omit<Attendance, 'id'>[]) => saveAttendanceDays(records.map(record => ({
+        employeeId: record.employeeId,
+        date: record.date,
+        records: [{ ...record, id: attendanceDayId(record.employeeId, record.date), createdAt: new Date().toISOString() }]
+    })));
 
-        setAttendance(prev => [
-            ...prev.filter(a => !(a.employeeId === record.employeeId && a.date === record.date && a.status === 'absent')),
-            {
-                id: tempId,
-                employeeId: record.employeeId,
-                date: record.date,
-                createdAt: new Date().toISOString(),
-                status: record.status,
-                role: record.role,
-                site: record.site,
-                startTime: record.startTime,
-                endTime: record.endTime,
-                workingHours: record.workingHours
-            }
-        ]);
+    const addAttendanceSegment = (record: Omit<Attendance, 'id'>) => saveAttendanceDays([{
+        employeeId: record.employeeId,
+        date: record.date,
+        records: [
+            ...getDayRecords(record).filter(existing => existing.status !== 'absent'),
+            { ...record, id: newId(), createdAt: new Date().toISOString() }
+        ]
+    }]);
 
-        const { error: deleteError, status: deleteStatus } = await supabase
-            .from('attendance')
-            .delete()
-            .eq('employee_id', record.employeeId)
-            .eq('date', record.date)
-            .eq('status', 'absent');
-
-        if (deleteError && isNetworkFailure(deleteStatus)) {
-            setPendingSyncCount(enqueue({ type: 'addAttendanceSegment', tempId, payload: record }).length);
-            toast.savedOffline();
-            return;
-        }
-
-        const { data: inserted, error, status } = await insertAttendanceSegment(record);
-
-        if (error) {
-            if (isNetworkFailure(status)) {
-                setPendingSyncCount(enqueue({ type: 'addAttendanceSegment', tempId, payload: record }).length);
-                toast.savedOffline();
-                return;
-            }
-            console.error('Error adding attendance segment:', error);
-            reportWriteError("Couldn't add attendance segment", error);
-            setAttendance(previousAttendance);
-        } else if (inserted) {
-            setAttendance(prev => prev.map(a => a.id === tempId ? mapAttendanceRow(inserted) : a));
-        }
+    const changeSegment = async (id: string, change: (records: Attendance[]) => Attendance[]): Promise<SaveResult> => {
+        const target = attendanceRef.current.find(record => record.id === id);
+        if (!target) return 'failed';
+        return saveAttendanceDays([{ employeeId: target.employeeId, date: target.date, records: change(getDayRecords(target)) }]);
     };
 
-    const updateAttendanceSegment = async (id: string, data: Partial<Attendance>) => {
-        if (!user) return;
+    const updateAttendanceSegment = (id: string, data: Partial<Attendance>) =>
+        changeSegment(id, records => records.map(record => record.id === id ? { ...record, ...data } : record));
 
-        const previousAttendance = [...attendance];
-        setAttendance(prev => prev.map(record => record.id === id ? { ...record, ...data } : record));
-
-        const { error, status } = await supabase.from('attendance').update(buildAttendanceUpdates(data)).eq('id', id);
-
-        if (error) {
-            if (isNetworkFailure(status)) {
-                setPendingSyncCount(enqueue({ type: 'updateAttendanceSegment', targetId: id, payload: data }).length);
-                toast.savedOffline();
-                return;
-            }
-            console.error('Error updating attendance segment:', error);
-            reportWriteError("Couldn't update attendance segment", error);
-            setAttendance(previousAttendance);
-        }
-    };
-
-    const deleteAttendanceSegment = async (id: string) => {
-        if (!user) return;
-
-        const previousAttendance = [...attendance];
-        setAttendance(prev => prev.filter(record => record.id !== id));
-
-        const { error, status } = await supabase.from('attendance').delete().eq('id', id);
-
-        if (error) {
-            if (isNetworkFailure(status)) {
-                setPendingSyncCount(enqueue({ type: 'deleteAttendanceSegment', targetId: id }).length);
-                toast.savedOffline();
-                return;
-            }
-            console.error('Error deleting attendance segment:', error);
-            reportWriteError("Couldn't delete attendance segment", error);
-            setAttendance(previousAttendance);
-        }
-    };
+    const deleteAttendanceSegment = (id: string) =>
+        changeSegment(id, records => records.filter(record => record.id !== id));
 
     const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> => {
         if (!user) return false;
@@ -836,12 +860,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return true;
     };
 
+    // Only one sync at a time: two at once would send the same queued payment or shift twice.
     const syncQueue = async () => {
+        if (isSyncing.current) {
+            syncAgain.current = true;
+            return;
+        }
+        isSyncing.current = true;
+        try {
+            do {
+                syncAgain.current = false;
+                await syncQueueOnce();
+            } while (syncAgain.current);
+        } finally {
+            isSyncing.current = false;
+        }
+    };
+
+    const syncQueueOnce = async () => {
         if (!user) return;
         if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
         let queue = loadQueue();
         let rejectedByPlan = false;
+        let needsReload = false;
         // Queued changes refused by the plan (not by the network) are dropped; tell the user why.
         const noteRejected = (error: { message?: string; hint?: string | null } | null) => {
             const limit = planLimitFromError(error);
@@ -850,30 +892,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
 
         for (const op of [...queue]) {
-            if (op.type === 'markAttendance') {
-                const { error: deleteError, status: deleteStatus } = await supabase
-                    .from('attendance')
-                    .delete()
-                    .eq('employee_id', op.payload.employeeId)
-                    .eq('date', op.payload.date);
+            if (op.type === 'saveAttendanceDay' || op.type === 'markAttendance') {
+                const { employeeId, date } = op.type === 'markAttendance' ? op.payload : op;
+                const records = op.type === 'markAttendance'
+                    ? [{ ...op.payload, id: attendanceDayId(employeeId, date) }]
+                    : op.records;
 
-                if (deleteError && isNetworkFailure(deleteStatus)) break;
-
-                const { data: inserted, error, status } = deleteError
-                    ? { data: null, error: deleteError, status: deleteStatus }
-                    : await insertAttendanceSegment(op.payload);
+                const { error, status } = await runInOrder([attendanceDayKey({ employeeId, date })], async () => {
+                    // A newer change to this day may have been saved while this one waited.
+                    if (!loadQueue().some(queued => queued.id === op.id)) return { error: null, status: 200 };
+                    return writeAttendanceDays([{ employeeId, date, records }]);
+                });
 
                 if (error) {
                     if (isNetworkFailure(status)) break;
                     if (noteRejected(error)) rejectedByPlan = true;
-                    queue = dequeue(op.id);
-                    setPendingSyncCount(queue.length);
-                    continue;
+                    else reportWriteError("Couldn't save attendance recorded offline", error);
+                    needsReload = true;
                 }
-
-                if (inserted) {
-                    setAttendance(prev => prev.map(a => a.id === op.tempId ? mapAttendanceRow(inserted) : a));
-                }
+                if (op.type === 'markAttendance') needsReload = true;
                 queue = dequeue(op.id);
                 setPendingSyncCount(queue.length);
             } else if (op.type === 'addAttendanceSegment') {
@@ -894,9 +931,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     continue;
                 }
 
-                if (inserted) {
-                    setAttendance(prev => prev.map(a => a.id === op.tempId ? mapAttendanceRow(inserted) : a));
-                }
+                if (inserted) needsReload = true;
                 queue = dequeue(op.id);
                 setPendingSyncCount(queue.length);
             } else if (op.type === 'updateAttendanceSegment') {
@@ -940,8 +975,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
         }
 
-        // Drop optimistic rows the server refused.
-        if (rejectedByPlan) await fetchData();
+        // Drop optimistic rows the server refused, and show rows synced from an older version.
+        if (rejectedByPlan || needsReload) await fetchData();
     };
 
     // Offline queue: track connectivity and flush pending attendance/payment ops once back online.
@@ -1380,7 +1415,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
             dataLoadedAt, dataLoadFailed, reloadData,
             entitlements, refreshEntitlements,
-            addEmployee, updateEmployee, deleteEmployee, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,
+            addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,
             addMaterial, updateMaterial, deleteMaterial, addMaterialTransaction, deleteMaterialTransaction,
             updateProfile,

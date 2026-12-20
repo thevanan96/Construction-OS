@@ -35,6 +35,18 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: str
                 <p className="toast-title">{toast.title}</p>
                 {toast.description && <p className="toast-description">{toast.description}</p>}
             </div>
+            {toast.action && (
+                <button
+                    type="button"
+                    className="toast-action"
+                    onClick={() => {
+                        onDismiss(toast.id);
+                        toast.action?.onClick();
+                    }}
+                >
+                    {toast.action.label}
+                </button>
+            )}
             <button type="button" className="toast-close" onClick={() => onDismiss(toast.id)} aria-label="Dismiss notification">
                 <X size={16} />
             </button>
@@ -82,6 +94,7 @@ export function ConfirmHost() {
     if (!current) return null;
 
     const isDanger = current.tone === 'danger';
+    const focusCancel = isDanger || current.focusCancel;
     const paragraphs = (current.message ?? '').split('\n').map(line => line.trim()).filter(Boolean);
 
     return (
@@ -98,14 +111,14 @@ export function ConfirmHost() {
                 </div>
             </div>
             <div className="confirm-dialog-actions">
-                <button type="button" className="btn btn-outline" onClick={() => settle(false)} data-autofocus={isDanger ? '' : undefined}>
+                <button type="button" className="btn btn-outline" onClick={() => settle(false)} data-autofocus={focusCancel ? '' : undefined}>
                     {current.cancelLabel ?? 'Cancel'}
                 </button>
                 <button
                     type="button"
                     className={`btn ${isDanger ? 'btn-danger' : 'btn-primary'}`}
                     onClick={() => settle(true)}
-                    data-autofocus={isDanger ? undefined : ''}
+                    data-autofocus={focusCancel ? undefined : ''}
                 >
                     {current.confirmLabel ?? 'Confirm'}
                 </button>

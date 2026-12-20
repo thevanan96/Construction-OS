@@ -8,12 +8,19 @@
 
 export type ToastTone = 'success' | 'error' | 'info';
 
+/** A button on the toast, such as Undo. Pressing it also closes the toast. */
+export interface ToastAction {
+    label: string;
+    onClick: () => void;
+}
+
 export interface ToastItem {
     id: string;
     tone: ToastTone;
     title: string;
     description?: string;
     duration: number;
+    action?: ToastAction;
 }
 
 export interface ToastOptions {
@@ -21,6 +28,7 @@ export interface ToastOptions {
     /** Toasts with the same key replace each other instead of stacking. */
     key?: string;
     duration?: number;
+    action?: ToastAction;
 }
 
 type ToastListener = (toast: ToastItem) => void;
@@ -40,6 +48,7 @@ function showToast(tone: ToastTone, title: string, options: ToastOptions = {}) {
         title,
         description: options.description,
         duration: options.duration ?? DEFAULT_DURATION[tone],
+        action: options.action,
     };
     toastListeners.forEach(listener => listener(item));
 }
@@ -69,6 +78,8 @@ export interface ConfirmOptions {
     cancelLabel?: string;
     /** 'danger' styles the confirm button red, for deletes and other destructive actions. */
     tone?: 'default' | 'danger';
+    /** Start on Cancel, so pressing Enter twice can't confirm by accident. Always on for 'danger'. */
+    focusCancel?: boolean;
 }
 
 export interface ConfirmRequest extends ConfirmOptions {

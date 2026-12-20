@@ -4,7 +4,12 @@ const STORAGE_KEY = 'fieldmetrik.offlineQueue.v1';
 
 // Plain `Omit<Union, K>` collapses a discriminated union down to its shared keys instead of
 // distributing over each member, so queue-entry input/output types are defined separately here.
+//
+// 'saveAttendanceDay' holds everything recorded for one worker on one day and replaces that day
+// when it syncs. The older attendance ops below it are no longer created, but a browser may still
+// hold some from an earlier version, so they are still synced.
 export type QueueOpInput =
+    | { type: 'saveAttendanceDay'; employeeId: string; date: string; records: Attendance[] }
     | { type: 'markAttendance'; tempId: string; payload: Omit<Attendance, 'id'> }
     | { type: 'addAttendanceSegment'; tempId: string; payload: Omit<Attendance, 'id'> }
     | { type: 'updateAttendanceSegment'; targetId: string; payload: Partial<Attendance> }
@@ -13,6 +18,7 @@ export type QueueOpInput =
     | { type: 'deletePayment'; targetId: string };
 
 export type QueueOp =
+    | ({ id: string; timestamp: number }) & Extract<QueueOpInput, { type: 'saveAttendanceDay' }>
     | ({ id: string; timestamp: number }) & Extract<QueueOpInput, { type: 'markAttendance' }>
     | ({ id: string; timestamp: number }) & Extract<QueueOpInput, { type: 'addAttendanceSegment' }>
     | ({ id: string; timestamp: number }) & Extract<QueueOpInput, { type: 'updateAttendanceSegment' }>
@@ -48,42 +54,32 @@ export function dequeue(id: string): QueueOp[] {
     return queue;
 }
 
+function withoutAttendanceDay(queue: QueueOp[], employeeId: string, date: string): QueueOp[] {
+    return queue.filter(op => {
+        if (op.type === 'saveAttendanceDay') return !(op.employeeId === employeeId && op.date === date);
+        if (op.type === 'markAttendance' || op.type === 'addAttendanceSegment') {
+            return !(op.payload.employeeId === employeeId && op.payload.date === date);
+        }
+        return true;
+    });
+}
+
+/** Forget queued changes for a worker's day, once a newer version of that day has been saved. */
+export function dequeueAttendanceDay(employeeId: string, date: string): QueueOp[] {
+    const queue = withoutAttendanceDay(loadQueue(), employeeId, date);
+    saveQueue(queue);
+    return queue;
+}
+
 export function enqueue(op: QueueOpInput): QueueOp[] {
     const queue = loadQueue();
 
-    if (op.type === 'markAttendance') {
-        const existingIndex = queue.findIndex(existing =>
-            existing.type === 'markAttendance' &&
-            existing.payload.employeeId === op.payload.employeeId &&
-            existing.payload.date === op.payload.date
-        );
+    if (op.type === 'saveAttendanceDay') {
+        // The newest version of a day wins, and goes last so nothing older can sync after it.
         const entry: QueueOp = { ...op, id: generateId(), timestamp: Date.now() };
-        if (existingIndex !== -1) {
-            queue[existingIndex] = entry;
-        } else {
-            queue.push(entry);
-        }
-        saveQueue(queue);
-        return queue;
-    }
-
-    if (op.type === 'updateAttendanceSegment' || op.type === 'deleteAttendanceSegment') {
-        const pendingInsertIndex = queue.findIndex(existing =>
-            (existing.type === 'addAttendanceSegment') && existing.tempId === op.targetId
-        );
-        if (pendingInsertIndex !== -1) {
-            const pendingInsert = queue[pendingInsertIndex] as Extract<QueueOp, { type: 'addAttendanceSegment' }>;
-            if (op.type === 'updateAttendanceSegment') {
-                queue[pendingInsertIndex] = {
-                    ...pendingInsert,
-                    payload: { ...pendingInsert.payload, ...op.payload },
-                };
-            } else {
-                queue.splice(pendingInsertIndex, 1);
-            }
-            saveQueue(queue);
-            return queue;
-        }
+        const next = [...withoutAttendanceDay(queue, op.employeeId, op.date), entry];
+        saveQueue(next);
+        return next;
     }
 
     if (op.type === 'deletePayment') {

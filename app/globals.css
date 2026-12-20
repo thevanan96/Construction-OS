@@ -1879,30 +1879,74 @@ tbody tr:hover td {
   white-space: nowrap;
 }
 
+/* Fixed columns: every status button stays on screen at 1024px, whatever the names or sites. */
 .attendance-quick-table table {
-  min-width: 820px;
+  min-width: 760px;
+  table-layout: fixed;
 }
 
-.attendance-quick-table th:last-child {
-  width: 390px;
-}
+.attendance-quick-table th:nth-child(1) { width: 24%; }
+.attendance-quick-table th:nth-child(2) { width: 18%; }
+.attendance-quick-table th:nth-child(3) { width: 25%; }
 
 .attendance-quick-select {
-  min-width: 160px;
-  max-width: 220px;
+  min-width: 0;
+  width: 100%;
+  text-overflow: ellipsis;
 }
 
-.attendance-quick-status-cell {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.attendance-quick-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.attendance-quick-row .employee-cell .font-bold {
+  overflow-wrap: anywhere;
+}
+
+/* Marked while you work through a filter: stays in place, with a tick. */
+.attendance-quick-row.is-done td {
+  background: #f1f5f9;
+}
+
+.attendance-quick-row.is-done .avatar-sm {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.attendance-split-link {
+  width: 100%;
+  min-height: 44px;
 }
 
 .attendance-quick-status-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(92px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+
+@media (max-width: 1240px) {
+  .attendance-summary .insight-card .soft-icon {
+    display: none;
+  }
+}
+
+.attendance-segment-time-panel .attendance-time-field .input.attendance-time-input {
+  min-width: 0;
+  width: 100%;
+  padding-inline: 6px;
+  font-size: 0.78rem;
+}
+
+.attendance-time-error {
+  color: #b91c1c;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.attendance-date-control .icon-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .attendance-quick-status-button {
@@ -5205,11 +5249,6 @@ canvas {
     width: 100%;
   }
 
-  .attendance-quick-status-cell {
-    display: grid;
-    gap: 9px;
-  }
-
   .attendance-quick-status-actions {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
@@ -7192,6 +7231,31 @@ a.dashboard-attention-row:hover {
   font-size: 0.82rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+/* Attendance buttons sit on the right, so keep the Undo message clear of them. */
+@media (min-width: 641px) {
+  body:has(.attendance-page) .toast-region {
+    right: auto;
+    left: 20px;
+  }
+}
+
+.toast-action {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-soft);
+  color: var(--color-text-main);
+  font-size: var(--font-size-sm);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  border-color: #94a3b8;
 }
 
 .toast-close {
