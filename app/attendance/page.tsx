@@ -1,11 +1,12 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import type { ElementType, FocusEvent, FormEvent, ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { FocusEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
+import Link from 'next/link';
 import { useApp } from '@/lib/store';
 import type { SaveResult } from '@/lib/store';
-import { BadgeDollarSign, CalendarDays, ChevronLeft, ChevronRight, Check, Clock, Plus, Search, Timer, Trash2, UserCheck, X } from 'lucide-react';
-import { Attendance, AttendanceStatus, Employee } from '@/lib/types';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Trash2, X } from 'lucide-react';
+import { Attendance, AttendanceStatus, Employee, Site } from '@/lib/types';
 import { formatDisplayDate, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
 import { confirmDialog, toast } from '@/lib/feedback';
 import { getApplicableDailyRate, getAttendanceHours } from '@/lib/salary';
@@ -57,46 +58,23 @@ const getRoleOptions = (employee: Employee) => [
     ...(employee.additionalRoles || []).map(role => role.role),
 ];
 
-const getStatusMeta = (records: Attendance[], totalHours: number) => {
-    if (records.length === 0) {
-        return {
-            label: 'Not Marked',
-            className: 'attendance-status-badge',
-            cardClassName: 'attendance-card-not-marked'
-        };
-    }
-    if (records.every(record => record.status === 'absent')) {
-        return {
-            label: 'Absent',
-            className: 'attendance-status-badge attendance-status-absent',
-            cardClassName: 'attendance-card-absent'
-        };
-    }
-    if (totalHours >= 10.5) {
-        return {
-            label: 'Present',
-            className: 'attendance-status-badge attendance-status-present',
-            cardClassName: 'attendance-card-present'
-        };
-    }
-    if (totalHours > 0) {
-        return {
-            label: totalHours === HALF_DAY_HOURS ? 'Half Day' : 'Short Day',
-            className: 'attendance-status-badge attendance-status-half-day',
-            cardClassName: 'attendance-card-half-day'
-        };
-    }
+const STATUS_LABELS: Record<AttendanceStatus, string> = { present: 'Present', 'half-day': 'Half Day', absent: 'Absent' };
+const STATUS_ORDER: AttendanceStatus[] = ['present', 'half-day', 'absent'];
+const STATUS_KEYS: Record<string, AttendanceStatus> = { p: 'present', h: 'half-day', a: 'absent' };
+const ACTIVE_CLASS: Record<AttendanceStatus, string> = { present: 'is-present', 'half-day': 'is-half', absent: 'is-absent' };
+const NO_SITE = 'none';
 
-    return {
-        label: 'Not Marked',
-        className: 'attendance-status-badge',
-        cardClassName: 'attendance-card-not-marked'
-    };
-};
+/** Less than a full day, but not the standard 5-hour half day. */
+const isShortDay = (records: Attendance[]) =>
+    getDayStatus(records) === 'half-day' && sumHours(records) !== HALF_DAY_HOURS;
 
 export default function AttendancePage() {
     const { employees, attendance, payments, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, deletePayment, sites } = useApp();
-    const [selectedDate, setSelectedDate] = useState(getSriLankaDate());
+    const [today, setToday] = useState(getSriLankaDate());
+    const [selectedDate, setSelectedDate] = useState(today);
+    const [siteFilter, setSiteFilter] = useState('all');
+    const [activeRowId, setActiveRowId] = useState<string | null>(null);
+    const dateInputRef = useRef<HTMLInputElement>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [attendanceView, setAttendanceView] = useState<AttendanceView>('quick');
     const [quickFilter, setQuickFilter] = useState<QuickFilter>('not-marked');
@@ -107,25 +85,52 @@ export default function AttendancePage() {
     const latestChange = useRef(0);
     const [advanceAmounts, setAdvanceAmounts] = useState<Record<string, string>>({});
 
-    const activeEmployees = employees.filter(emp => emp.active);
-    const filteredEmployees = activeEmployees.filter(emp =>
-        emp.name.toLowerCase().includes(searchQuery.toLowerCase())
-    );
-    const todaysRecords = attendance.filter(a => a.date === selectedDate);
-    const activeEmployeeIds = new Set(activeEmployees.map(employee => employee.id));
-    const activeTodaysRecords = todaysRecords.filter(record => activeEmployeeIds.has(record.employeeId));
+    // A page left open overnight must not keep marking yesterday.
+    useEffect(() => {
+        const checkDate = () => {
+            const now = getSriLankaDate();
+            if (now === today) return;
+            setToday(now);
+            if (selectedDate === today) {
+                setSelectedDate(now);
+                setKeptIds(new Set());
+                toast.info(`It is a new day: now showing ${formatDisplayDate(now)}`, { key: 'new-day' });
+            }
+        };
+        const timer = window.setInterval(checkDate, 30_000);
+        document.addEventListener('visibilitychange', checkDate);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', checkDate);
+        };
+    }, [today, selectedDate]);
+
+    const activeEmployees = employees.filter(emp => emp.active).sort((a, b) => a.name.localeCompare(b.name));
     const activeSites = sites.filter(site => (site.status || 'active') === 'active');
-    const dayStatuses = activeEmployees.map(employee =>
-        getDayStatus(activeTodaysRecords.filter(record => record.employeeId === employee.id))
-    );
-    const presentCount = dayStatuses.filter(status => status === 'present').length;
-    const halfDayCount = dayStatuses.filter(status => status === 'half-day').length;
-    const absentCount = dayStatuses.filter(status => status === 'absent').length;
-    const notMarkedCount = dayStatuses.filter(status => status === 'not-marked').length;
-    const markedCount = activeEmployees.length - notMarkedCount;
-    const totalHours = activeTodaysRecords.reduce((sum, record) => sum + getAttendanceHours(record), 0);
-    const completionPercent = activeEmployees.length ? Math.round((markedCount / activeEmployees.length) * 100) : 0;
-    const today = getSriLankaDate();
+    const siteNames = new Map(sites.map(site => [site.id, site.name]));
+
+    // One pass over the whole history, so long histories stay fast.
+    const dayRecords = new Map<string, Attendance[]>();
+    const lastWorked = new Map<string, Attendance>();
+    const activeSiteIds = new Set(activeSites.map(site => site.id));
+    for (const record of attendance) {
+        if (record.date === selectedDate) {
+            const list = dayRecords.get(record.employeeId);
+            if (list) list.push(record);
+            else dayRecords.set(record.employeeId, [record]);
+        }
+        // Most recent active site each worker was at, on or before the selected date.
+        if (record.status === 'absent' || !record.site || !activeSiteIds.has(record.site) || record.date.slice(0, 10) > selectedDate) continue;
+        const latest = lastWorked.get(record.employeeId);
+        const order = latest
+            ? record.date.slice(0, 10).localeCompare(latest.date.slice(0, 10)) || (record.createdAt || record.id).localeCompare(latest.createdAt || latest.id)
+            : 1;
+        if (order > 0) lastWorked.set(record.employeeId, record);
+    }
+    for (const list of dayRecords.values()) {
+        list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '') || (a.createdAt || a.id).localeCompare(b.createdAt || b.id));
+    }
+
     const isLatestDay = selectedDate >= today;
 
     const handleSelectedDateChange = (date: string) => {
@@ -140,6 +145,8 @@ export default function AttendancePage() {
 
     const handleDateChange = (days: number) => handleSelectedDateChange(shiftDate(selectedDate, days));
 
+    const keepVisible = (employeeId: string) => setKeptIds(prev => new Set(prev).add(employeeId));
+
     const changeQuickFilter = (filter: QuickFilter) => {
         setQuickFilter(filter);
         setKeptIds(new Set());
@@ -147,11 +154,7 @@ export default function AttendancePage() {
 
     const getPendingKey = (employeeId: string) => `${selectedDate}:${employeeId}`;
 
-    const getRecords = (employeeId: string) => {
-        return attendance
-            .filter(a => a.employeeId === employeeId && a.date === selectedDate)
-            .sort((a, b) => (a.createdAt || a.id).localeCompare(b.createdAt || b.id));
-    };
+    const getRecords = (employeeId: string) => dayRecords.get(employeeId) ?? [];
 
     const getWorkRecords = (employeeId: string) => getRecords(employeeId).filter(record => record.status !== 'absent');
 
@@ -165,34 +168,16 @@ export default function AttendancePage() {
         const pending = employeeSites[getPendingKey(employeeId)];
         if (pending !== undefined) return pending;
 
-        const lastWorkedSite = getLastWorkedSite(employeeId);
+        const lastWorkedSite = lastWorked.get(employeeId)?.site;
         if (lastWorkedSite) return lastWorkedSite;
 
-        return activeSites.length > 0 ? activeSites[0].id : '';
+        // With several sites, never guess: leave it for the user to choose.
+        return activeSites.length === 1 ? activeSites[0].id : '';
     };
 
-    // Most recent active site the employee worked at on or before the selected date.
-    const getLastWorkedSite = (employeeId: string): string | undefined => {
-        let latest: Attendance | undefined;
-
-        for (const record of attendance) {
-            if (record.employeeId !== employeeId || !record.site || record.status === 'absent') continue;
-            const recordDate = record.date.slice(0, 10);
-            if (recordDate > selectedDate) continue;
-            if (!activeSites.some(site => site.id === record.site)) continue;
-
-            const latestDate = latest?.date.slice(0, 10);
-            if (
-                !latest ||
-                recordDate > latestDate! ||
-                (recordDate === latestDate && (record.createdAt || record.id).localeCompare(latest.createdAt || latest.id) > 0)
-            ) {
-                latest = record;
-            }
-        }
-
-        return latest?.site;
-    };
+    const needsSiteChoice = (employeeId: string) =>
+        activeSites.length > 1 && getRecords(employeeId).length === 0 && !getSelectedSite(employeeId)
+        && employeeSites[getPendingKey(employeeId)] === undefined;
 
     const getSiteOptions = (currentSiteId?: string) => {
         const currentSite = currentSiteId ? sites.find(site => site.id === currentSiteId) : undefined;
@@ -250,14 +235,25 @@ export default function AttendancePage() {
         };
     };
 
-    const setStatus = (employee: Employee, status: AttendanceStatus) => {
+    const setStatus = async (employee: Employee, status: AttendanceStatus) => {
         const records = getRecords(employee.id);
         // Already exactly this: the second half of a double click changes nothing.
         if (records.length === 1 && getDayStatus(records) === status && sumHours(records) === STANDARD_HOURS[status]) return;
 
-        setKeptIds(prev => new Set(prev).add(employee.id));
-        const label = status === 'present' ? 'Present' : status === 'half-day' ? 'Half Day' : 'Absent';
-        saveWithUndo([employee], `${employee.name}: ${label}`, () => markAttendance([buildDayRecord(employee, status)]));
+        if (records.length > 1) {
+            const confirmed = await confirmDialog({
+                title: `Replace ${employee.name}'s ${records.length} shifts?`,
+                message: `${records.length} shifts are saved on ${formatDisplayDate(selectedDate)} (${sumHours(records).toFixed(1)} hours). They will be replaced by one ${STATUS_LABELS[status]} entry.`,
+                confirmLabel: `Mark ${STATUS_LABELS[status]}`,
+                focusCancel: true,
+            });
+            if (!confirmed) return;
+        }
+
+        keepVisible(employee.id);
+        const record = buildDayRecord(employee, status);
+        const noSite = status !== 'absent' && !record.site && activeSites.length > 0 ? ', no site' : '';
+        saveWithUndo([employee], `${employee.name}: ${STATUS_LABELS[status]}${noSite}`, () => markAttendance([record]));
     };
 
     const changeRole = (employee: Employee, role: string) => {
@@ -267,6 +263,7 @@ export default function AttendancePage() {
     };
 
     const changeSite = (employee: Employee, site: string) => {
+        keepVisible(employee.id);
         const [saved] = getWorkRecords(employee.id);
         if (saved) updateSegmentSite(employee, saved, site);
         else setEmployeeSites(prev => ({ ...prev, [getPendingKey(employee.id)]: site }));
@@ -321,6 +318,7 @@ export default function AttendancePage() {
     };
 
     const updateSegmentSite = (employee: Employee, record: Attendance, site: string) => {
+        keepVisible(employee.id);
         const siteName = sites.find(item => item.id === site)?.name || 'No Site';
         saveWithUndo([employee], `${employee.name}: site changed to ${siteName}`, () => updateAttendanceSegment(record.id, { site: site || undefined }));
     };
@@ -365,15 +363,38 @@ export default function AttendancePage() {
         if (results.every(Boolean)) toast.success(paymentIds.length > 1 ? 'Advance payments deleted' : 'Advance payment deleted');
     };
 
+    // Search and site narrow the list first; the status buttons then count and filter what is left.
+    const query = searchQuery.trim().toLowerCase();
+    const isScoped = query !== '' || siteFilter !== 'all';
+    const scopedEmployees = activeEmployees.filter(employee => {
+        if (keptIds.has(employee.id)) return true;
+        const work = getWorkRecords(employee.id);
+        const siteIds = work.length > 0 ? work.map(record => record.site || '') : [getSelectedSite(employee.id)];
+        if (siteFilter !== 'all' && !siteIds.includes(siteFilter === NO_SITE ? '' : siteFilter)) return false;
+        return query === '' || [employee.name, ...getRoleOptions(employee), ...siteIds.map(id => siteNames.get(id) || '')]
+            .some(text => text.toLowerCase().includes(query));
+    });
+    const visibleEmployees = scopedEmployees.filter(employee =>
+        quickFilter === 'all' || keptIds.has(employee.id) || getEmployeeQuickStatus(employee.id) === quickFilter
+    );
+    const remaining = scopedEmployees.filter(employee => getEmployeeQuickStatus(employee.id) === 'not-marked');
+    const notMarkedCount = activeEmployees.filter(employee => getEmployeeQuickStatus(employee.id) === 'not-marked').length;
+    const markedCount = activeEmployees.length - notMarkedCount;
+    const completionPercent = activeEmployees.length ? Math.round((markedCount / activeEmployees.length) * 100) : 0;
+    const totalHours = activeEmployees.reduce((sum, employee) => sum + sumHours(getRecords(employee.id)), 0);
+
     const markRemainingPresent = async () => {
-        const remaining = activeEmployees.filter(employee => getEmployeeQuickStatus(employee.id) === 'not-marked');
         if (remaining.length === 0) return;
 
+        const withoutSite = remaining.filter(employee => needsSiteChoice(employee.id)).length;
         const people = remaining.length === 1 ? '1 worker' : `${remaining.length} workers`;
         const confirmed = await confirmDialog({
             title: `Mark ${people} present?`,
-            message: `This sets a full day (08:00–18:30) on ${formatDisplayDate(selectedDate)} for everyone not marked yet.`
-                + (markedCount > 0 ? `\nThe ${markedCount} already marked will not change.` : ''),
+            message: [
+                `This sets a full day (08:00–18:30) on ${formatDisplayDate(selectedDate)} for everyone not marked yet${isScoped ? ' in your current search or site' : ''}.`,
+                markedCount > 0 ? `The ${markedCount} already marked will not change.` : '',
+                withoutSite > 0 ? `${withoutSite} of them ${withoutSite === 1 ? 'has' : 'have'} no site chosen yet.` : '',
+            ].filter(Boolean).join('\n'),
             confirmLabel: 'Mark Present',
             focusCancel: true,
         });
@@ -384,12 +405,6 @@ export default function AttendancePage() {
         );
     };
 
-    const quickFilteredEmployees = filteredEmployees.filter(employee => {
-        if (quickFilter === 'all' || keptIds.has(employee.id)) return true;
-
-        return getEmployeeQuickStatus(employee.id) === quickFilter;
-    });
-
     const quickFilterOptions: { value: QuickFilter; label: string }[] = [
         { value: 'not-marked', label: 'Not Marked' },
         { value: 'present', label: 'Present' },
@@ -397,481 +412,438 @@ export default function AttendancePage() {
         { value: 'absent', label: 'Absent' },
         { value: 'all', label: 'All' },
     ];
+    const filterLabel = quickFilterOptions.find(option => option.value === quickFilter)!.label;
+
+    const changeSearch = (value: string) => {
+        setSearchQuery(value);
+        setKeptIds(new Set());
+    };
+
+    const changeSiteFilter = (value: string) => {
+        setSiteFilter(value);
+        setKeptIds(new Set());
+    };
+
+    const changeView = (view: AttendanceView) => {
+        setAttendanceView(view);
+        // Quick Mark is for who is left; Detailed View is for editing everyone.
+        changeQuickFilter(view === 'quick' ? 'not-marked' : 'all');
+    };
+
+    const openDatePicker = () => {
+        try {
+            dateInputRef.current?.showPicker();
+        } catch {
+            dateInputRef.current?.focus();
+        }
+    };
+
+    // The whole list is one Tab stop: arrows move between workers, P / H / A mark and go to the next one.
+    const tabRowId = visibleEmployees.some(employee => employee.id === activeRowId) ? activeRowId : visibleEmployees[0]?.id;
+
+    const handleGridKeys = (event: KeyboardEvent<HTMLTableSectionElement>) => {
+        const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-status]');
+        if (!button || event.ctrlKey || event.metaKey || event.altKey) return;
+
+        const rows = Array.from(event.currentTarget.rows);
+        const rowIndex = rows.findIndex(row => row.contains(button));
+        const status = button.dataset.status as AttendanceStatus;
+        const focusButton = (index: number, target: AttendanceStatus) =>
+            rows[index]?.querySelector<HTMLButtonElement>(`button[data-status="${target}"]`)?.focus();
+
+        const mark = STATUS_KEYS[event.key.toLowerCase()];
+        if (mark) {
+            event.preventDefault();
+            if (event.repeat) return;
+            const employee = visibleEmployees[rowIndex];
+            const needsConfirm = getRecords(employee.id).length > 1;
+            setStatus(employee, mark);
+            if (!needsConfirm) focusButton(Math.min(rowIndex + 1, rows.length - 1), status);
+            return;
+        }
+
+        const step = STATUS_ORDER.indexOf(status);
+        const moves: Record<string, () => void> = {
+            ArrowDown: () => focusButton(rowIndex + 1, status),
+            ArrowUp: () => focusButton(rowIndex - 1, status),
+            ArrowRight: () => focusButton(rowIndex, STATUS_ORDER[Math.min(step + 1, 2)]),
+            ArrowLeft: () => focusButton(rowIndex, STATUS_ORDER[Math.max(step - 1, 0)]),
+            Home: () => focusButton(0, status),
+            End: () => focusButton(rows.length - 1, status),
+        };
+        if (!moves[event.key]) return;
+        event.preventDefault();
+        moves[event.key]();
+    };
+
+    const renderEmptyState = () => {
+        if (activeEmployees.length === 0) {
+            return (
+                <div className="att-empty">
+                    <h3>No active workers</h3>
+                    <p>Add your workers first, then mark their attendance here.</p>
+                    <Link href="/employees" className="btn btn-outline">Go to Employees</Link>
+                </div>
+            );
+        }
+        if (scopedEmployees.length === 0) {
+            return (
+                <div className="att-empty">
+                    <h3>No worker matches{query ? ` “${searchQuery.trim()}”` : ' this site'}</h3>
+                    <p>Search looks at names, roles and sites of active workers.</p>
+                    <button type="button" className="btn btn-outline" onClick={() => { changeSearch(''); changeSiteFilter('all'); }}>
+                        Clear search and site
+                    </button>
+                </div>
+            );
+        }
+        const count = scopedEmployees.length === 1 ? '1 worker is' : `${scopedEmployees.length} workers are`;
+        return (
+            <div className="att-empty">
+                <h3>{quickFilter !== 'not-marked' ? `Nobody under “${filterLabel}”` : isScoped ? 'Already marked' : 'Everyone is marked'}</h3>
+                <p>{isScoped ? `${count} in your search or site, but hidden by the “${filterLabel}” filter.` : `${count} in the full list.`}</p>
+                <button type="button" className="btn btn-outline" onClick={() => changeQuickFilter('all')}>Show all</button>
+            </div>
+        );
+    };
 
     return (
         <div className="shell attendance-page">
-            <div className="page-header attendance-header flex-col md:flex-row gap-4 items-start md:items-end">
+            <header className="att-header">
                 <div>
-                    <div className="page-kicker">Daily log</div>
                     <h1 className="page-title">Attendance</h1>
-                    <p className="page-subtitle">Quickly mark today&apos;s crew, then open detailed entry only when shifts need edits.</p>
+                    <p className="page-subtitle">Mark who worked, one day at a time.</p>
                 </div>
-
-                <div className="toolbar attendance-header-toolbar">
-                    <div className="date-control attendance-date-control">
+                <div className="att-header-tools">
+                    {!isLatestDay && (
+                        <button type="button" className="btn btn-outline" onClick={() => handleSelectedDateChange(today)}>Go to today</button>
+                    )}
+                    <div className="att-date">
                         <button onClick={() => handleDateChange(-1)} className="icon-button" type="button" aria-label="Previous day">
                             <ChevronLeft size={20} />
                         </button>
-                        <input
-                            type="date"
-                            value={selectedDate}
-                            max={today}
-                            aria-label="Attendance date"
-                            onChange={(e) => handleSelectedDateChange(e.target.value)}
-                            className="input"
-                        />
+                        <div className="att-date-field">
+                            <CalendarDays size={17} aria-hidden="true" />
+                            <span aria-hidden="true">{isLatestDay ? 'Today, ' : ''}{formatDisplayDate(selectedDate)}</span>
+                            <input
+                                ref={dateInputRef}
+                                type="date"
+                                value={selectedDate}
+                                max={today}
+                                onChange={(e) => handleSelectedDateChange(e.target.value)}
+                                onClick={openDatePicker}
+                                aria-label="Attendance date"
+                            />
+                        </div>
                         <button onClick={() => handleDateChange(1)} className="icon-button" type="button" aria-label="Next day" disabled={isLatestDay}>
                             <ChevronRight size={20} />
                         </button>
                     </div>
-
-                    <div className="search-box attendance-search-box">
-                        <Search className="text-gray-400" size={18} />
-                        <input
-                            type="text"
-                            placeholder="Search employee..."
-                            className="input"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                        />
-                    </div>
-
-                    <div className="site-filter-tabs attendance-view-tabs" role="tablist" aria-label="Attendance view">
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={attendanceView === 'card'}
-                            className={`site-filter-tab ${attendanceView === 'card' ? 'active' : ''}`}
-                            onClick={() => setAttendanceView('card')}
-                        >
-                            Detailed View
-                        </button>
-                        <button
-                            type="button"
-                            role="tab"
-                            aria-selected={attendanceView === 'quick'}
-                            className={`site-filter-tab ${attendanceView === 'quick' ? 'active' : ''}`}
-                            onClick={() => setAttendanceView('quick')}
-                        >
-                            Quick Mark
-                        </button>
+                    <div className="att-toggle" role="group" aria-label="View">
+                        {([['quick', 'Quick Mark'], ['card', 'Detailed View']] as const).map(([view, label]) => (
+                            <button key={view} type="button" aria-pressed={attendanceView === view} onClick={() => changeView(view)}>{label}</button>
+                        ))}
                     </div>
                 </div>
-            </div>
+            </header>
 
-            <div className="attendance-summary">
-                <div className="attendance-focus">
-                    <div className="flex justify-between items-start gap-4 mb-4">
-                        <div>
-                            <div className="page-kicker">Completion</div>
-                            <h2 className="text-xl font-bold">{completionPercent}% marked</h2>
-                            <p className="page-subtitle">
-                                <strong>{markedCount} of {activeEmployees.length}</strong> employees marked
-                            </p>
-                        </div>
-                        <div className="soft-icon">
-                            <CalendarDays size={20} />
-                        </div>
-                    </div>
-                    <div className="progress-track">
+            <section className="workbench-panel att-panel" aria-label={attendanceView === 'quick' ? 'Quick Mark' : 'Detailed View'}>
+                <div className="att-summary">
+                    <p><strong>{markedCount} of {activeEmployees.length}</strong> marked</p>
+                    <div className="progress-track" role="progressbar" aria-label="Workers marked" aria-valuenow={completionPercent} aria-valuemin={0} aria-valuemax={100}>
                         <div className="progress-fill" style={{ width: `${completionPercent}%` }} />
                     </div>
+                    <p><strong>{totalHours.toFixed(1)}</strong> hours worked</p>
+                    <button type="button" className="btn btn-outline att-mark-remaining" onClick={markRemainingPresent} disabled={remaining.length === 0}>
+                        <Check size={16} aria-hidden="true" />
+                        {remaining.length > 0 ? `Mark Remaining ${remaining.length} Present` : notMarkedCount === 0 ? 'Everyone Is Marked' : 'None Left Here'}
+                    </button>
                 </div>
-                <AttendanceStat label="Present" value={presentCount} icon={UserCheck} tone="success" />
-                <AttendanceStat label="Not Marked" value={notMarkedCount} icon={Search} tone="warning" />
-                <AttendanceStat label="Half / Short" value={halfDayCount} icon={Clock} tone="warning" />
-                <AttendanceStat label="Absent" value={absentCount} icon={X} tone="danger" />
-                <AttendanceStat label="Hours" value={totalHours.toFixed(1)} icon={Timer} tone="info" />
-            </div>
 
-            {attendanceView === 'quick' && (
-                <div className="workbench-panel attendance-quick-panel">
-                    <div className="workbench-header">
-                        <div>
-                            <h2 className="workbench-title">Quick Mark</h2>
-                            <p className="workbench-meta">{markedCount} of {activeEmployees.length} employees marked, {notMarkedCount} not marked</p>
-                        </div>
-                        <div className="toolbar attendance-quick-toolbar">
-                            <div className="site-filter-tabs attendance-filter-tabs" role="tablist" aria-label="Filter attendance records">
-                                {quickFilterOptions.map(option => (
-                                    <button
-                                        key={option.value}
-                                        type="button"
-                                        role="tab"
-                                        aria-selected={quickFilter === option.value}
-                                        className={`site-filter-tab ${quickFilter === option.value ? 'active' : ''}`}
-                                        onClick={() => changeQuickFilter(option.value)}
-                                    >
-                                        {option.label}
-                                    </button>
-                                ))}
-                            </div>
-                            <button
-                                type="button"
-                                className="btn btn-primary attendance-mark-all"
-                                onClick={markRemainingPresent}
-                                disabled={notMarkedCount === 0}
-                            >
-                                <Check size={16} />
-                                {notMarkedCount === 0 ? 'Everyone Is Marked' : `Mark Remaining ${notMarkedCount} Present`}
+                <div className="att-filters">
+                    <div className="att-toggle" role="group" aria-label="Filter by status">
+                        {quickFilterOptions.map(option => (
+                            <button key={option.value} type="button" aria-pressed={quickFilter === option.value} onClick={() => changeQuickFilter(option.value)}>
+                                {option.label}{' '}
+                                <span>{option.value === 'all' ? scopedEmployees.length : scopedEmployees.filter(employee => getEmployeeQuickStatus(employee.id) === option.value).length}</span>
                             </button>
-                        </div>
+                        ))}
                     </div>
-
-                    <div className="workbench-body">
-                        {quickFilteredEmployees.length === 0 ? (
-                            <div className="empty-state">
-                                <div>
-                                    <Search size={44} className="mx-auto" />
-                                    <h3>{searchQuery ? 'No matching active employees' : 'No employees in this filter'}</h3>
-                                    <p>{searchQuery ? 'Try a different name.' : 'Switch filters or mark attendance.'}</p>
-                                </div>
-                            </div>
-                        ) : (
-                            <div className="table-container attendance-quick-table">
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>Employee</th>
-                                            <th>Role</th>
-                                            <th>Site</th>
-                                            <th>Status</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {quickFilteredEmployees.map(emp => {
-                                            const records = getRecords(emp.id);
-                                            const totalEmployeeHours = records.reduce((sum, record) => sum + getAttendanceHours(record), 0);
-                                            const selectedRole = getSelectedRole(emp);
-                                            const selectedSite = getSelectedSite(emp.id);
-                                            const roleOptions = getRoleOptions(emp);
-                                            const quickStatus = getEmployeeQuickStatus(emp.id);
-                                            const shiftCount = getWorkRecords(emp.id).length;
-                                            const isShortDay = quickStatus === 'half-day' && totalEmployeeHours !== HALF_DAY_HOURS;
-                                            const isDone = quickFilter !== 'all' && quickStatus !== quickFilter;
-
-                                            return (
-                                                <tr key={emp.id} className={`attendance-quick-row ${isDone ? 'is-done' : ''}`}>
-                                                    <td data-label="Employee">
-                                                        <div className="employee-cell">
-                                                            <div className="avatar-sm">{isDone ? <Check size={16} aria-hidden="true" /> : emp.name.charAt(0).toUpperCase()}</div>
-                                                            <div className="min-w-0">
-                                                                <div className="font-bold text-[var(--color-text-main)]">{emp.name}</div>
-                                                                <div className="subtle-line">
-                                                                    {quickStatus === 'not-marked'
-                                                                        ? 'Not marked'
-                                                                        : `${isShortDay ? 'Short day, ' : ''}${totalEmployeeHours.toFixed(1)}h`}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                    {shiftCount > 1 ? (
-                                                        <td data-label="Role and site" colSpan={2}>
-                                                            <button type="button" className="btn btn-outline attendance-split-link" onClick={() => setAttendanceView('card')}>
-                                                                {shiftCount} shifts: edit in Detailed View
-                                                            </button>
-                                                        </td>
-                                                    ) : (
-                                                        <>
-                                                            <td data-label="Role">
-                                                                <select
-                                                                    value={selectedRole}
-                                                                    onChange={(e) => changeRole(emp, e.target.value)}
-                                                                    disabled={quickStatus === 'absent'}
-                                                                    className="input attendance-quick-select"
-                                                                    aria-label={`${emp.name} role`}
-                                                                >
-                                                                    {roleOptions.map(role => (
-                                                                        <option key={role} value={role}>{role}</option>
-                                                                    ))}
-                                                                </select>
-                                                            </td>
-                                                            <td data-label="Site">
-                                                                <select
-                                                                    className="input attendance-quick-select"
-                                                                    value={quickStatus === 'absent' ? '' : selectedSite}
-                                                                    onChange={(e) => changeSite(emp, e.target.value)}
-                                                                    disabled={quickStatus === 'absent'}
-                                                                    aria-label={`${emp.name} site`}
-                                                                >
-                                                                    <option value="">No Site</option>
-                                                                    {getSiteOptions(selectedSite).map(s => (
-                                                                        <option key={s.id} value={s.id}>{s.name}</option>
-                                                                    ))}
-                                                                </select>
-                                                            </td>
-                                                        </>
-                                                    )}
-                                                    <td data-label="Status">
-                                                        <div className="attendance-quick-status-actions">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setStatus(emp, 'present')}
-                                                                aria-pressed={quickStatus === 'present'}
-                                                                aria-label={`${emp.name}: Present`}
-                                                                className={`btn btn-attendance attendance-quick-status-button ${quickStatus === 'present' ? 'active-present' : ''}`}
-                                                            >
-                                                                Present
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setStatus(emp, 'half-day')}
-                                                                aria-pressed={(quickStatus === 'half-day' && !isShortDay)}
-                                                                aria-label={`${emp.name}: Half Day`}
-                                                                className={`btn btn-attendance attendance-quick-status-button ${(quickStatus === 'half-day' && !isShortDay) ? 'active-halfday' : ''}`}
-                                                            >
-                                                                Half Day
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setStatus(emp, 'absent')}
-                                                                aria-pressed={quickStatus === 'absent'}
-                                                                aria-label={`${emp.name}: Absent`}
-                                                                className={`btn btn-attendance attendance-quick-status-button ${quickStatus === 'absent' ? 'active-absent' : ''}`}
-                                                            >
-                                                                Absent
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
+                    <select className="input att-control att-site-filter" value={siteFilter} onChange={(e) => changeSiteFilter(e.target.value)} aria-label="Filter by site">
+                        <option value="all">All sites</option>
+                        {activeSites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+                        <option value={NO_SITE}>No site</option>
+                    </select>
+                    <div className="att-search">
+                        <Search size={17} aria-hidden="true" />
+                        <input
+                            type="text"
+                            placeholder="Search name, role or site"
+                            aria-label="Search workers by name, role or site"
+                            value={searchQuery}
+                            onChange={(e) => changeSearch(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Escape') changeSearch(''); }}
+                        />
+                        {searchQuery && (
+                            <button type="button" onClick={() => changeSearch('')} aria-label="Clear search"><X size={16} /></button>
                         )}
                     </div>
                 </div>
-            )}
 
-            {attendanceView === 'card' && (
-                <div className="attendance-grid">
-                    {filteredEmployees.length === 0 ? (
-                        <div className="empty-state col-span-full">
-                            <div>
-                                <Search size={44} className="mx-auto" />
-                                <h3>{searchQuery ? 'No matching active employees' : 'No active employees'}</h3>
-                                <p>{searchQuery ? 'Try a different name.' : 'Reactivate or add employees before marking attendance.'}</p>
-                            </div>
+                {visibleEmployees.length === 0 ? renderEmptyState() : attendanceView === 'quick' ? (
+                    <>
+                        <table className="att-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Worker</th>
+                                    <th scope="col">Role</th>
+                                    <th scope="col">Site</th>
+                                    <th scope="col">Hours</th>
+                                    <th scope="col">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody onKeyDown={handleGridKeys}>
+                                {visibleEmployees.map(emp => {
+                                    const records = getRecords(emp.id);
+                                    const dayStatus = getDayStatus(records);
+                                    const shiftCount = getWorkRecords(emp.id).length;
+                                    const isDone = quickFilter !== 'all' && dayStatus !== quickFilter;
+                                    const tabIndex = emp.id === tabRowId ? 0 : -1;
+                                    const disabled = dayStatus === 'absent';
+
+                                    return (
+                                        <tr key={emp.id} className={isDone ? 'is-done' : ''} onFocus={() => setActiveRowId(emp.id)}>
+                                            <th scope="row">
+                                                <span className="att-worker">
+                                                    <span className="att-avatar" aria-hidden="true">{isDone ? <Check size={15} /> : emp.name.charAt(0).toUpperCase()}</span>
+                                                    {emp.name}
+                                                </span>
+                                            </th>
+                                            {shiftCount > 1 ? (
+                                                <td colSpan={2}>
+                                                    <button type="button" tabIndex={tabIndex} className="btn btn-outline att-split" onClick={() => { changeView('card'); changeSearch(emp.name); }}>
+                                                        {shiftCount} shifts: edit in Detailed View
+                                                    </button>
+                                                </td>
+                                            ) : (
+                                                <>
+                                                    <td><RoleSelect employee={emp} value={getSelectedRole(emp)} label={`${emp.name} role`} onChange={role => changeRole(emp, role)} disabled={disabled} tabIndex={tabIndex} /></td>
+                                                    <td>
+                                                        <SiteSelect
+                                                            options={getSiteOptions(getSelectedSite(emp.id))}
+                                                            value={disabled ? '' : getSelectedSite(emp.id)}
+                                                            label={`${emp.name} site`}
+                                                            onChange={site => changeSite(emp, site)}
+                                                            disabled={disabled}
+                                                            tabIndex={tabIndex}
+                                                            needsChoice={needsSiteChoice(emp.id)}
+                                                        />
+                                                    </td>
+                                                </>
+                                            )}
+                                            <td className="att-hours"><DayHours records={records} /></td>
+                                            <td><StatusButtons name={emp.name} records={records} tabIndex={tabIndex} onMark={status => setStatus(emp, status)} /></td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                        <p className="att-keys">
+                            Keyboard: click or Tab to a status button, then <kbd>P</kbd> Present, <kbd>H</kbd> Half Day or <kbd>A</kbd> Absent marks the worker and moves to the next. <kbd>↑</kbd> <kbd>↓</kbd> move without marking.
+                        </p>
+                    </>
+                ) : (
+                    <div>
+                        <div className="att-day att-day-head" aria-hidden="true">
+                            <span>Worker</span>
+                            <span>Shifts</span>
+                            <span>Advance on this day</span>
                         </div>
-                    ) : (
-                        filteredEmployees.map(emp => {
+                        {visibleEmployees.map(emp => {
                             const records = getRecords(emp.id);
-                            const workRecords = records.filter(record => record.status !== 'absent' || record.startTime || record.endTime);
-                            const totalEmployeeHours = records.reduce((sum, record) => sum + getAttendanceHours(record), 0);
-                            const selectedRole = getSelectedRole(emp);
-                            const selectedSite = getSelectedSite(emp.id);
-                            const effectiveRate = getApplicableDailyRate(emp, selectedRole, selectedDate);
-                            const roleOptions = getRoleOptions(emp);
-                            const statusMeta = getStatusMeta(records, totalEmployeeHours);
-                            const isAbsentOnly = records.length > 0 && records.every(record => record.status === 'absent');
-                            const paidAdvancePayments = payments.filter(payment =>
+                            const shifts = getWorkRecords(emp.id);
+                            const role = getSelectedRole(emp);
+                            const roles = [...new Set(shifts.length > 0 ? shifts.map(shift => shift.role || emp.role) : [role])];
+                            const advances = payments.filter(payment =>
                                 payment.employeeId === emp.id && payment.date === selectedDate && payment.type === 'advance'
                             );
-                            const paidAdvance = paidAdvancePayments.reduce((sum, payment) => sum + payment.amount, 0);
+                            const advanceTotal = advances.reduce((sum, payment) => sum + payment.amount, 0);
 
                             return (
-                                <div key={emp.id} className={`card attendance-card card-interactive ${statusMeta.cardClassName}`}>
-                                    <div className="attendance-card-header">
-                                        <div className="min-w-0">
+                                <section key={emp.id} className="att-day" aria-label={emp.name}>
+                                    <div className="att-day-worker">
+                                        <div className="att-day-name">
                                             <h3>{emp.name}</h3>
-                                            <div className="attendance-card-meta">
-                                                <span>{emp.role}</span>
-                                                <span className="attendance-rate-muted">Rate {formatCurrency(effectiveRate)}</span>
-                                            </div>
+                                            <span className="att-hours"><DayHours records={records} /></span>
                                         </div>
-                                        <div className="attendance-card-badges">
-                                            <span className="badge">{totalEmployeeHours.toFixed(1)}h</span>
-                                            <span className={statusMeta.className}>{statusMeta.label}</span>
-                                        </div>
+                                        {roles.map(item => (
+                                            <p key={item} className="att-muted">{item}, {formatCurrency(getApplicableDailyRate(emp, item, selectedDate))} a day</p>
+                                        ))}
+                                        <StatusButtons name={emp.name} records={records} onMark={status => setStatus(emp, status)} />
                                     </div>
 
-                                    {/* Once marked, each shift below has its own role and site. */}
-                                    {records.length === 0 && (
-                                        <div className="attendance-card-controls">
-                                            <label>
-                                                <span>Role</span>
-                                                <select
-                                                    value={selectedRole}
-                                                    onChange={(e) => changeRole(emp, e.target.value)}
-                                                    className="input"
-                                                >
-                                                    {roleOptions.map(role => (
-                                                        <option key={role} value={role}>{role}</option>
-                                                    ))}
-                                                </select>
-                                            </label>
-                                            <label>
-                                                <span>Site</span>
-                                                <select
-                                                    className="input"
-                                                    value={selectedSite}
-                                                    onChange={(e) => changeSite(emp, e.target.value)}
-                                                >
-                                                    <option value="">No Site</option>
-                                                    {getSiteOptions(selectedSite).map(s => (
-                                                        <option key={s.id} value={s.id}>{s.name}</option>
-                                                    ))}
-                                                </select>
-                                            </label>
-                                        </div>
-                                    )}
-
-                                    <div className="attendance-quick-actions">
-                                        <button
-                                            onClick={() => setStatus(emp, 'present')}
-                                            className={`btn btn-attendance ${totalEmployeeHours >= 10.5 ? 'active-present' : ''}`}
-                                            title="Present"
-                                        >
-                                            <Check size={14} />
-                                            <span>Present</span>
-                                        </button>
-
-                                        <button
-                                            onClick={() => setStatus(emp, 'half-day')}
-                                            className={`btn btn-attendance ${!isAbsentOnly && totalEmployeeHours === HALF_DAY_HOURS ? 'active-halfday' : ''}`}
-                                            title="Half Day"
-                                        >
-                                            <Clock size={14} />
-                                            <span>Half Day</span>
-                                        </button>
-
-                                        <button
-                                            onClick={() => setStatus(emp, 'absent')}
-                                            className={`btn btn-attendance ${isAbsentOnly ? 'active-absent' : ''}`}
-                                            title="Absent"
-                                        >
-                                            <X size={14} />
-                                            <span>Absent</span>
-                                        </button>
-                                    </div>
-
-                                    {workRecords.length > 0 && (
-                                        <div className="attendance-segments-clean">
-                                            <div className="attendance-segments-title">
-                                                <span>Work Segments</span>
-                                                <strong>{workRecords.length}</strong>
-                                            </div>
-                                            {workRecords.map(record => {
-                                                const recordRole = record.role || emp.role;
-                                                const recordRate = getApplicableDailyRate(emp, recordRole, record.date);
-                                                return (
-                                                    <div key={record.id} className="attendance-segment-clean">
-                                                        <div className="attendance-segment-grid">
-                                                            <select
-                                                                className="input"
-                                                                value={recordRole}
-                                                                onChange={(e) => updateSegmentRole(emp, record, e.target.value)}
-                                                                aria-label={`${emp.name} segment role`}
-                                                            >
-                                                                {roleOptions.map(role => (
-                                                                    <option key={role} value={role}>{role}</option>
-                                                                ))}
-                                                            </select>
-                                                            <select
-                                                                className="input"
-                                                                value={record.site || ''}
-                                                                onChange={(e) => updateSegmentSite(emp, record, e.target.value)}
-                                                                aria-label={`${emp.name} segment site`}
-                                                            >
-                                                                <option value="">No Site</option>
-                                                                {getSiteOptions(record.site).map(s => (
-                                                                    <option key={s.id} value={s.id}>{s.name}</option>
-                                                                ))}
-                                                            </select>
-                                                        </div>
-                                                        <SegmentTimes
-                                                            key={`${record.startTime}-${record.endTime}`}
-                                                            record={record}
-                                                            name={emp.name}
-                                                            onSave={(start, end) => updateSegmentTimes(emp, record, start, end)}
-                                                        >
-                                                            <div className="attendance-segment-actions">
-                                                                <span className="segment-hours">{getAttendanceHours(record).toFixed(1)}h</span>
-                                                                <button
-                                                                    className="icon-button attendance-delete-segment"
-                                                                    type="button"
-                                                                    title="Delete segment"
-                                                                    aria-label={`Delete ${emp.name} segment`}
-                                                                    onClick={() => deleteSegment(emp, record)}
-                                                                >
-                                                                    <Trash2 size={15} />
-                                                                </button>
-                                                            </div>
-                                                        </SegmentTimes>
-                                                        <div className="attendance-rate-muted">Segment rate {formatCurrency(recordRate)}</div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-
-                                    <button
-                                        className="btn btn-outline attendance-add-segment"
-                                        type="button"
-                                        onClick={() => addSegment(emp)}
-                                    >
-                                        <Plus size={16} />
-                                        Add Segment
-                                    </button>
-
-                                    <form className="attendance-advance-form" onSubmit={(event) => recordAdvancePayment(event, emp)}>
-                                        <div className="attendance-advance-entry">
-                                            <label>
-                                                <span>Advance Amount</span>
-                                                <input
-                                                    type="number"
-                                                    className="input"
-                                                    placeholder="0.00"
-                                                    value={advanceAmounts[getPendingKey(emp.id)] || ''}
-                                                    onChange={(e) => setAdvanceAmounts(prev => ({ ...prev, [getPendingKey(emp.id)]: e.target.value }))}
-                                                    min="1"
-                                                    step="1"
-                                                />
-                                            </label>
-                                            <button className="btn btn-outline attendance-advance-button" type="submit">
-                                                <BadgeDollarSign size={16} />
-                                                Paid
-                                            </button>
-                                        </div>
-                                        {paidAdvance > 0 && (
-                                            <div className="attendance-advance-paid">
-                                                <div className="attendance-advance-paid-copy">
-                                                    <span>Advance Paid</span>
-                                                    <strong>{formatCurrency(paidAdvance)}</strong>
-                                                </div>
-                                                <button
-                                                    className="icon-button attendance-advance-delete"
-                                                    type="button"
-                                                    title="Delete advance payment"
-                                                    onClick={() => deleteAdvancePayments(emp, paidAdvancePayments.map(payment => payment.id))}
-                                                >
-                                                    <Trash2 size={14} />
-                                                </button>
+                                    <div className="att-day-shifts">
+                                        {records.length === 0 && (
+                                            <div className="att-shift att-shift-new">
+                                                <RoleSelect employee={emp} value={role} label={`${emp.name} role`} onChange={value => changeRole(emp, value)} />
+                                                <SiteSelect options={getSiteOptions(getSelectedSite(emp.id))} value={getSelectedSite(emp.id)} label={`${emp.name} site`} onChange={value => changeSite(emp, value)} needsChoice={needsSiteChoice(emp.id)} />
                                             </div>
                                         )}
-                                    </form>
-                                </div>
+                                        {shifts.map((shift, index) => {
+                                            const label = shifts.length > 1 ? `${emp.name} shift ${index + 1}` : `${emp.name} shift`;
+                                            return (
+                                                <ShiftTimes
+                                                    key={`${shift.id}-${shift.startTime}-${shift.endTime}`}
+                                                    record={shift}
+                                                    label={label}
+                                                    onSave={(start, end) => updateSegmentTimes(emp, shift, start, end)}
+                                                    before={
+                                                        <>
+                                                            <RoleSelect employee={emp} value={shift.role || emp.role} label={`${label} role`} onChange={value => updateSegmentRole(emp, shift, value)} />
+                                                            <SiteSelect options={getSiteOptions(shift.site)} value={shift.site || ''} label={`${label} site`} onChange={value => updateSegmentSite(emp, shift, value)} />
+                                                        </>
+                                                    }
+                                                    after={
+                                                        <>
+                                                            <span className="att-shift-hours">{getAttendanceHours(shift).toFixed(1)} h</span>
+                                                            <button type="button" className="icon-button att-delete" aria-label={`Delete ${label}`} title="Delete shift" onClick={() => deleteSegment(emp, shift)}>
+                                                                <Trash2 size={16} />
+                                                            </button>
+                                                        </>
+                                                    }
+                                                />
+                                            );
+                                        })}
+                                        <button type="button" className="att-add-shift" onClick={() => addSegment(emp)} aria-label={`Add ${shifts.length > 0 ? 'another' : 'a'} shift for ${emp.name}`}>
+                                            <Plus size={15} aria-hidden="true" />
+                                            {shifts.length > 0 ? 'Add another shift' : 'Add a shift with set times'}
+                                        </button>
+                                    </div>
+
+                                    <div>
+                                        <form className="att-advance" onSubmit={(event) => recordAdvancePayment(event, emp)}>
+                                            <input
+                                                type="number"
+                                                className="input att-control"
+                                                placeholder="Rs."
+                                                aria-label={`Advance amount for ${emp.name}, in rupees`}
+                                                value={advanceAmounts[getPendingKey(emp.id)] || ''}
+                                                onChange={(e) => setAdvanceAmounts(prev => ({ ...prev, [getPendingKey(emp.id)]: e.target.value }))}
+                                                min="1"
+                                                step="1"
+                                            />
+                                            <button type="submit" className="btn btn-outline" aria-label={`Record advance for ${emp.name}`}>Record</button>
+                                        </form>
+                                        {advanceTotal > 0 && (
+                                            <p className="att-advance-paid">
+                                                {formatCurrency(advanceTotal)} paid
+                                                <button type="button" className="icon-button att-delete" aria-label={`Delete advance for ${emp.name}`} title="Delete advance" onClick={() => deleteAdvancePayments(emp, advances.map(payment => payment.id))}>
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </p>
+                                        )}
+                                    </div>
+                                </section>
                             );
-                        })
-                    )}
-                </div>
-            )}
-        </div >
+                        })}
+                    </div>
+                )}
+            </section>
+        </div>
     );
 }
 
-/** Start and end time for one shift. Saves once, when you leave the pair or press Enter, not on every keystroke. */
-function SegmentTimes({ record, name, onSave, children }: {
-    record: Attendance;
+function RoleSelect({ employee, value, label, onChange, disabled, tabIndex }: {
+    employee: Employee;
+    value: string;
+    label: string;
+    onChange: (role: string) => void;
+    disabled?: boolean;
+    tabIndex?: number;
+}) {
+    return (
+        <select className="input att-control" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} title={value} disabled={disabled} tabIndex={tabIndex}>
+            {getRoleOptions(employee).map(role => <option key={role} value={role}>{role}</option>)}
+        </select>
+    );
+}
+
+function SiteSelect({ options, value, label, onChange, disabled, tabIndex, needsChoice }: {
+    options: Site[];
+    value: string;
+    label: string;
+    onChange: (site: string) => void;
+    disabled?: boolean;
+    tabIndex?: number;
+    /** Nothing is known about where this worker was, so ask instead of showing "No Site". */
+    needsChoice?: boolean;
+}) {
+    return (
+        <select
+            className={`input att-control ${needsChoice ? 'needs-choice' : ''}`}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            aria-label={label}
+            title={options.find(site => site.id === value)?.name}
+            disabled={disabled}
+            tabIndex={tabIndex}
+        >
+            <option value="">{needsChoice ? 'Choose site' : 'No Site'}</option>
+            {options.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+        </select>
+    );
+}
+
+function StatusButtons({ name, records, tabIndex, onMark }: {
     name: string;
+    records: Attendance[];
+    tabIndex?: number;
+    onMark: (status: AttendanceStatus) => void;
+}) {
+    // A 10-hour day is not a "Half Day", so no button is lit for short days.
+    const dayStatus = isShortDay(records) ? null : getDayStatus(records);
+    return (
+        <div className="att-status" role="group" aria-label={`${name} attendance`}>
+            {STATUS_ORDER.map(status => (
+                <button
+                    key={status}
+                    type="button"
+                    data-status={status}
+                    tabIndex={tabIndex}
+                    className={dayStatus === status ? ACTIVE_CLASS[status] : ''}
+                    onClick={() => onMark(status)}
+                    aria-pressed={dayStatus === status}
+                    aria-label={`${name}: ${STATUS_LABELS[status]}`}
+                >
+                    {STATUS_LABELS[status]}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function DayHours({ records }: { records: Attendance[] }) {
+    if (getDayStatus(records) === 'not-marked') return <span className="att-muted">Not marked</span>;
+    return (
+        <>
+            <strong>{sumHours(records).toFixed(1)} h</strong>
+            {isShortDay(records) && <span className="att-short">Short Day</span>}
+        </>
+    );
+}
+
+/** One shift. Times save once, when you leave the pair or press Enter, not on every keystroke. */
+function ShiftTimes({ record, label, onSave, before, after }: {
+    record: Attendance;
+    label: string;
     onSave: (startTime: string, endTime: string) => string | null;
-    children: ReactNode;
+    before: ReactNode;
+    after: ReactNode;
 }) {
     const [startTime, setStartTime] = useState(record.startTime || '');
     const [endTime, setEndTime] = useState(record.endTime || '');
     const [error, setError] = useState<string | null>(null);
-    const errorId = `segment-error-${record.id}`;
+    const errorId = `shift-error-${record.id}`;
 
     const commit = () => {
         if (startTime === (record.startTime || '') && endTime === (record.endTime || '')) {
@@ -884,54 +856,34 @@ function SegmentTimes({ record, name, onSave, children }: {
     const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
         const next = event.relatedTarget;
         if (next instanceof HTMLInputElement && event.currentTarget.contains(next)) return;
-        if (event.target instanceof HTMLInputElement) commit();
+        commit();
     };
 
-    const field = (label: string, value: string, setValue: (value: string) => void) => (
-        <label className="attendance-time-field">
-            <span>{label}</span>
-            <input
-                type="time"
-                className="input attendance-time-input"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
-                aria-label={`${name} segment ${label.toLowerCase()} time`}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? errorId : undefined}
-            />
-        </label>
+    const field = (name: string, value: string, setValue: (value: string) => void) => (
+        <input
+            type="time"
+            className="input att-control"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+            aria-label={`${label} ${name} time`}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+        />
     );
 
     return (
-        <>
-            <div className="attendance-segment-time-panel" onBlur={handleBlur}>
-                {field('Start', startTime, setStartTime)}
-                {field('End', endTime, setEndTime)}
-                {children}
+        <div>
+            <div className="att-shift">
+                {before}
+                <div className="att-times" onBlur={handleBlur}>
+                    {field('start', startTime, setStartTime)}
+                    <span aria-hidden="true">to</span>
+                    {field('end', endTime, setEndTime)}
+                </div>
+                {after}
             </div>
-            {error && <p className="attendance-time-error" id={errorId} role="alert">{error} Not saved.</p>}
-        </>
-    );
-}
-
-function AttendanceStat({ label, value, icon: Icon, tone }: {
-    label: string | number;
-    value: string | number;
-    icon: ElementType;
-    tone: 'success' | 'warning' | 'danger' | 'info';
-}) {
-    const className = tone === 'danger' ? 'soft-icon danger' : tone === 'info' ? 'soft-icon info' : tone === 'warning' ? 'soft-icon primary' : 'soft-icon';
-
-    return (
-        <div className="insight-card">
-            <div>
-                <span>{label}</span>
-                <strong>{value}</strong>
-            </div>
-            <div className={className}>
-                <Icon size={20} />
-            </div>
+            {error && <p className="att-error" id={errorId} role="alert">{error} Not saved.</p>}
         </div>
     );
 }
