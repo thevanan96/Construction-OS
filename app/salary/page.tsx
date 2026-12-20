@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useApp } from '@/lib/store';
 import { usePlan } from '@/lib/usePlan';
@@ -8,6 +8,7 @@ import { PlanNotice } from '@/components/PlanNotice';
 import { BalancesNotice } from '@/components/BalancesNotice';
 import { UnsentPayments } from '@/components/UnsentPayments';
 import { Modal } from '@/components/Modal';
+import { PayModal } from '@/components/PayModal';
 import { confirmDialog, toast } from '@/lib/feedback';
 import { AlertTriangle, BadgeDollarSign, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FileText, Loader2, Paperclip, Pencil, Receipt, Search, Timer, Trash2, Wallet, X } from 'lucide-react';
 import { formatDisplayDate, getCurrentMonthRange, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
@@ -15,7 +16,8 @@ import { Employee } from '@/lib/types';
 import { getBalanceTotals, getWorkerBalance } from '@/lib/balances';
 import { calculateAttendanceSegmentCosts, getAttendanceHours } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
-import { getAttachmentSignedUrl, removeAttachment, uploadAttachment, validateAttachmentFile } from '@/lib/storage';
+import { getAttachmentSignedUrl } from '@/lib/storage';
+import { discardReceipt, RECEIPT_FILE_TYPES, uploadReceipt } from '@/lib/receipts';
 import { AttachmentImage } from '@/components/AttachmentImage';
 import { formatCurrency } from '@/lib/currency';
 
@@ -33,11 +35,8 @@ export default function SalaryPage() {
     const { guardFeature } = usePlan();
     const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
     const [viewDetailsEmployee, setViewDetailsEmployee] = useState<string | null>(null);
-    const [payAmount, setPayAmount] = useState('');
-    const [payReceiptPath, setPayReceiptPath] = useState<string | undefined>(undefined);
-    const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
-    const payReceiptInputRef = useRef<HTMLInputElement>(null);
-    const [selectedDate, setSelectedDate] = useState(getSriLankaDate());
+    const [today, setToday] = useState(getSriLankaDate());
+    const [selectedDate, setSelectedDate] = useState(today);
     const [isPaymentLogOpen, setIsPaymentLogOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -46,51 +45,56 @@ export default function SalaryPage() {
     const [initialEditReceiptPath, setInitialEditReceiptPath] = useState<string | undefined>(undefined);
     const [isUploadingEditReceipt, setIsUploadingEditReceipt] = useState(false);
     const editReceiptInputRef = useRef<HTMLInputElement>(null);
+    // Changes each time the edit window opens or closes, so a slow upload can't land in another payment.
+    const editSessionRef = useRef(0);
 
-    // `protectedPath`, if set, is a saved receipt that must not be deleted immediately
-    // (e.g. mid-edit, before the user has actually saved the change) — only a genuinely
-    // unsaved upload from this session is safe to delete right away.
-    const handleReceiptFileChange = async (
-        e: React.ChangeEvent<HTMLInputElement>,
-        previousPath: string | undefined,
-        protectedPath: string | undefined,
-        onUploaded: (path: string) => void,
-        setUploading: (value: boolean) => void
-    ) => {
+    // A page left open overnight moves on to the new day.
+    useEffect(() => {
+        const checkDate = () => {
+            const now = getSriLankaDate();
+            if (now === today) return;
+            setToday(now);
+            if (selectedDate === today) setSelectedDate(now);
+        };
+        const timer = window.setInterval(checkDate, 30000);
+        document.addEventListener('visibilitychange', checkDate);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', checkDate);
+        };
+    }, [today, selectedDate]);
+
+    /** A receipt uploaded in this edit but not saved yet. The saved receipt is never deleted here. */
+    const getUnsavedReceipt = () => editingPayment?.receiptPath !== initialEditReceiptPath ? editingPayment?.receiptPath : undefined;
+
+    const handleEditReceiptChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
         if (!file || !user) return;
 
-        const validationError = validateAttachmentFile('payment-receipts', file);
-        if (validationError) {
-            toast.error("Couldn't use this receipt", { description: validationError });
+        const session = editSessionRef.current;
+        setIsUploadingEditReceipt(true);
+        const path = await uploadReceipt(file, user.id);
+        if (editSessionRef.current !== session) {
+            discardReceipt(path ?? undefined);
             return;
         }
+        setIsUploadingEditReceipt(false);
+        if (!path) return;
+        discardReceipt(getUnsavedReceipt());
+        setEditingPayment(prev => prev ? { ...prev, receiptPath: path } : prev);
+    };
 
-        if (previousPath && previousPath !== protectedPath) {
-            removeAttachment('payment-receipts', previousPath).catch(err => console.error('Error removing replaced receipt:', err));
-        }
-
-        setUploading(true);
-        try {
-            const path = await uploadAttachment('payment-receipts', user.id, file);
-            onUploaded(path);
-        } catch (err) {
-            console.error('Error uploading receipt:', err);
-            toast.error('Receipt upload failed', { description: 'Please check your connection and try again.' });
-        } finally {
-            setUploading(false);
-        }
+    const endEditing = () => {
+        editSessionRef.current += 1;
+        setIsUploadingEditReceipt(false);
+        setEditingPayment(null);
+        setInitialEditReceiptPath(undefined);
     };
 
     const handleCloseEditPaymentModal = () => {
-        // If a new receipt was uploaded this session but never saved, clean it up.
-        // The originally saved receipt (if any) is left untouched.
-        if (editingPayment?.receiptPath && editingPayment.receiptPath !== initialEditReceiptPath) {
-            removeAttachment('payment-receipts', editingPayment.receiptPath).catch(err => console.error('Error cleaning up unsaved receipt:', err));
-        }
-        setEditingPayment(null);
-        setInitialEditReceiptPath(undefined);
+        discardReceipt(getUnsavedReceipt());
+        endEditing();
     };
 
     const handleOpenReceipt = async (path: string) => {
@@ -107,8 +111,13 @@ export default function SalaryPage() {
         }
     };
 
-    const handleDateChange = (days: number) => {
-        setSelectedDate(shiftDate(selectedDate, days));
+    const handleDateChange = (date: string) => {
+        if (!date) return;
+        if (date > today) {
+            toast.error("You can't pick a future date", { key: 'future-date', description: `The latest day is today, ${formatDisplayDate(today)}.` });
+            return;
+        }
+        setSelectedDate(date);
     };
 
     const todaysPayments = payments.filter(p => p.date === selectedDate);
@@ -128,34 +137,18 @@ export default function SalaryPage() {
         };
     };
 
-    const handleClosePayModal = () => {
-        if (payReceiptPath) removeAttachment('payment-receipts', payReceiptPath).catch(err => console.error('Error removing receipt:', err));
-        setSelectedEmployee(null);
-        setPayReceiptPath(undefined);
-    };
+    const handlePay = async (employee: Employee, { amount, date, receiptPath }: { amount: number; date: string; receiptPath?: string }) => {
+        if (!balancesKnown) return;
 
-    const handlePay = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!selectedEmployee || !payAmount || !balancesKnown) return;
-
-        const amount = Number(payAmount);
-        const employeeName = employees.find(emp => emp.id === selectedEmployee)?.name;
-        const paymentRequest = addPayment({
-            employeeId: selectedEmployee,
+        const saved = await addPayment({
+            employeeId: employee.id,
             amount,
-            date: selectedDate, // Use selected date for payment
+            date,
             type: 'salary',
             notes: 'Manual Payment',
-            receiptPath: payReceiptPath
+            receiptPath
         });
-
-        setSelectedEmployee(null);
-        setPayAmount('');
-        setPayReceiptPath(undefined);
-
-        if (await paymentRequest) {
-            toast.success(`Payment of ${formatCurrency(amount)} recorded`, { description: employeeName });
-        }
+        if (saved) toast.success(`Payment of ${formatCurrency(amount)} recorded`, { description: `${employee.name}, ${formatDisplayDate(date)}` });
     };
 
     const handleDeletePayment = async (payment: { id: string; amount: number; date: string }) => {
@@ -233,16 +226,18 @@ export default function SalaryPage() {
                 </div>
 
                 <div className="date-control payments-date-control">
-                    <button onClick={() => handleDateChange(-1)} className="icon-button" type="button" aria-label="Previous day">
+                    <button onClick={() => handleDateChange(shiftDate(selectedDate, -1))} className="icon-button" type="button" aria-label="Previous day">
                         <ChevronLeft size={20} />
                     </button>
                     <input
                         type="date"
+                        aria-label="Payment date"
                         value={selectedDate}
-                        onChange={(e) => setSelectedDate(e.target.value)}
+                        max={today}
+                        onChange={(e) => handleDateChange(e.target.value)}
                         className="input"
                     />
-                    <button onClick={() => handleDateChange(1)} className="icon-button" type="button" aria-label="Next day">
+                    <button onClick={() => handleDateChange(shiftDate(selectedDate, 1))} disabled={selectedDate >= today} className="icon-button" type="button" aria-label="Next day">
                         <ChevronRight size={20} />
                     </button>
                 </div>
@@ -648,102 +643,17 @@ export default function SalaryPage() {
                 )
             }
 
-            {/* Payment Modal */}
-            {
-                selectedEmployee && activeEmployee && (
-                    <Modal onClose={handleClosePayModal} className="max-w-sm">
-                        <div className="modal-header">
-                            <div>
-                                <h3 className="modal-title">Pay {activeEmployee.name}</h3>
-                                <p className="modal-subtitle">Record a salary payment for the selected date.</p>
-                            </div>
-                        </div>
-                        {/* Same Payment Modal Content */}
-                        <div className="payment-modal-balance">
-                            <div className="flex justify-between mb-1">
-                                <span className="text-gray-500">Balance Due:</span>
-                                <span className="font-bold">{formatCurrency(getFinancials(activeEmployee).balance)}</span>
-                            </div>
-                            <button
-                                type="button"
-                                className="btn btn-outline btn-sm btn-block mt-4"
-                                onClick={() => setPayAmount(Math.max(0, getFinancials(activeEmployee).balance).toString())}
-                                disabled={getFinancials(activeEmployee).state !== 'owed'}
-                            >
-                                Fill Full Balance
-                            </button>
-                        </div>
-
-                        <form onSubmit={handlePay}>
-                            <div className="mb-4">
-                                <label className="label">Amount to Pay</label>
-                                <input
-                                    type="number"
-                                    className="input text-lg"
-                                    autoFocus
-                                    placeholder="0.00"
-                                    value={payAmount}
-                                    onChange={e => setPayAmount(e.target.value)}
-                                    min="1"
-                                    required
-                                />
-                            </div>
-
-                            <div className="mb-4">
-                                <label className="label">Receipt (Optional)</label>
-                                <div className="receipt-upload-row">
-                                    <button
-                                        type="button"
-                                        className="btn btn-outline btn-sm"
-                                        onClick={() => payReceiptInputRef.current?.click()}
-                                        disabled={isUploadingReceipt}
-                                    >
-                                        {isUploadingReceipt ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
-                                        {payReceiptPath ? 'Replace Receipt' : 'Attach Receipt'}
-                                    </button>
-                                    {payReceiptPath && !isUploadingReceipt && (
-                                        <button
-                                            type="button"
-                                            className="p-1 text-red-600 hover:bg-red-50 rounded"
-                                            onClick={() => {
-                                                removeAttachment('payment-receipts', payReceiptPath).catch(err => console.error('Error removing receipt:', err));
-                                                setPayReceiptPath(undefined);
-                                            }}
-                                            title="Remove receipt"
-                                        aria-label="Remove receipt"
-                                        >
-                                            <X size={16} />
-                                        </button>
-                                    )}
-                                </div>
-                                <input
-                                    ref={payReceiptInputRef}
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                                    className="hidden"
-                                    onChange={e => handleReceiptFileChange(e, payReceiptPath, undefined, setPayReceiptPath, setIsUploadingReceipt)}
-                                />
-                            </div>
-
-                            <div className="flex justify-end gap-2">
-                                <button
-                                    type="button"
-                                    onClick={handleClosePayModal}
-                                    className="btn btn-outline"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="btn btn-primary"
-                                >
-                                    Confirm Payment
-                                </button>
-                            </div>
-                        </form>
-                    </Modal>
-                )
-            }
+            {activeEmployee && user && (
+                <PayModal
+                    key={activeEmployee.id}
+                    employeeName={activeEmployee.name}
+                    balance={getFinancials(activeEmployee).balance}
+                    initialDate={selectedDate}
+                    userId={user.id}
+                    onPay={payment => handlePay(activeEmployee, payment)}
+                    onClose={() => setSelectedEmployee(null)}
+                />
+            )}
 
             {/* Edit Payment Modal */}
             {editingPayment && (
@@ -760,7 +670,7 @@ export default function SalaryPage() {
 
                     <form onSubmit={async (e) => {
                         e.preventDefault();
-                        if (editingPayment) {
+                        if (editingPayment && !isUploadingEditReceipt) {
                             const result = await updatePayment(editingPayment.id, {
                                 amount: Number(editingPayment.amount),
                                 date: editingPayment.date,
@@ -771,8 +681,7 @@ export default function SalaryPage() {
                             // receipt, but only after the change has reached the server.
                             if (result === 'failed') return;
                             if (result === 'saved') toast.success('Payment updated');
-                            setEditingPayment(null);
-                            setInitialEditReceiptPath(undefined);
+                            endEditing();
                         }
                     }}>
                         <div className="mb-3">
@@ -791,6 +700,7 @@ export default function SalaryPage() {
                                 type="number"
                                 className="input w-full"
                                 value={editingPayment.amount}
+                                onWheel={e => e.currentTarget.blur()} // the wheel would change the amount
                                 onChange={e => setEditingPayment({ ...editingPayment, amount: e.target.value })}
                                 required
                                 min="0"
@@ -843,15 +753,9 @@ export default function SalaryPage() {
                             <input
                                 ref={editReceiptInputRef}
                                 type="file"
-                                accept="image/jpeg,image/png,image/webp,application/pdf"
+                                accept={RECEIPT_FILE_TYPES}
                                 className="hidden"
-                                onChange={e => handleReceiptFileChange(
-                                    e,
-                                    editingPayment.receiptPath,
-                                    initialEditReceiptPath,
-                                    (path) => setEditingPayment(prev => prev ? { ...prev, receiptPath: path } : prev),
-                                    setIsUploadingEditReceipt
-                                )}
+                                onChange={handleEditReceiptChange}
                             />
                         </div>
 
@@ -866,6 +770,7 @@ export default function SalaryPage() {
                             <button
                                 type="submit"
                                 className="btn btn-primary"
+                                disabled={isUploadingEditReceipt}
                             >
                                 Save Changes
                             </button>

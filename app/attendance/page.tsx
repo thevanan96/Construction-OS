@@ -724,6 +724,7 @@ export default function AttendancePage() {
                                         <form className="att-advance" onSubmit={(event) => recordAdvancePayment(event, emp)}>
                                             <input
                                                 type="number"
+                                                onWheel={(event) => event.currentTarget.blur()} // the wheel would change the amount
                                                 className="input att-control"
                                                 placeholder="Rs."
                                                 aria-label={`Advance amount for ${emp.name}, in rupees`}

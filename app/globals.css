@@ -1815,6 +1815,34 @@ tbody tr:hover td {
 
 /* Dark text on #d97706: ≈6:1 (white was 3.2:1). */
 
+.pay-balance-label {
+  color: #475569;
+}
+
+.pay-note {
+  min-height: 1.4em;
+  margin: 6px 0 0;
+  color: #475569;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.pay-note-warning {
+  color: #92400e;
+  font-weight: 600;
+}
+
+.pay-note-error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.pay-receipt-ready {
+  color: #047857;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
 /* Kept in this browser until it reaches the server */
 .payment-waiting-badge {
   display: inline-flex;
