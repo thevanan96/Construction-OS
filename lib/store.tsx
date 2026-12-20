@@ -78,6 +78,8 @@ interface AppContextType {
     updateAttendanceSegment: (id: string, data: Partial<Attendance>) => Promise<SaveResult>;
     deleteAttendanceSegment: (id: string) => Promise<SaveResult>;
     addPayment: (payment: Omit<Payment, 'id'>) => Promise<boolean>;
+    /** Save several payments together, with one message for any that fail. Results are in the same order. */
+    addPayments: (payments: Omit<Payment, 'id'>[]) => Promise<SaveResult[]>;
     updatePayment: (id: string, data: Partial<Payment>) => Promise<SaveResult>;
     deletePayment: (id: string) => Promise<boolean>;
     addSite: (site: Omit<Site, 'id'>) => Promise<boolean>;
@@ -910,9 +912,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             : [before, ...prev];
     });
 
+    type PaymentChangeResult = { result: SaveResult; error?: WriteError; isStorageFull?: boolean };
+
     /** Store the change in this browser first, then send it, so closing the page or losing the connection can't lose it. */
-    const changePayment = async (input: PaymentOpInput, failedTitle: string): Promise<SaveResult> => {
-        if (!user) return 'failed';
+    const storeAndSendPayment = async (input: PaymentOpInput): Promise<PaymentChangeResult> => {
+        if (!user) return { result: 'failed' };
 
         const id = getPaymentId(input);
         const before = paymentsRef.current.find(payment => payment.id === id);
@@ -921,8 +925,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             op = enqueue(input, user.id) as PaymentOp;
         } catch (err) {
             console.error('Error storing payment change:', err);
-            toast.error(failedTitle, { description: "This browser couldn't store it safely, so nothing was changed." });
-            return 'failed';
+            return { result: 'failed', isStorageFull: true };
         }
         setPayments(prev => applyPaymentOps(prev, [op]));
 
@@ -932,19 +935,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         refreshQueue();
 
-        if (result === 'saved') return 'saved';
-        if (result === 'waiting') {
-            toast.paymentWaiting();
-            return 'offline';
-        }
-        if (result === 'refused') reportWriteError(failedTitle, error);
-        return 'failed';
+        if (result === 'saved') return { result: 'saved' };
+        return result === 'waiting' ? { result: 'offline' } : { result: 'failed', error };
     };
 
-    const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> => await changePayment({
+    const reportPaymentFailure = (title: string, { error, isStorageFull }: PaymentChangeResult) => {
+        if (isStorageFull) toast.error(title, { description: "This browser couldn't store it safely, so nothing was changed." });
+        else if (error) reportWriteError(title, error);
+    };
+
+    const changePayment = async (input: PaymentOpInput, failedTitle: string): Promise<SaveResult> => {
+        const change = await storeAndSendPayment(input);
+        if (change.result === 'offline') toast.paymentWaiting();
+        if (change.result === 'failed') reportPaymentFailure(failedTitle, change);
+        return change.result;
+    };
+
+    const newPaymentOp = (data: Omit<Payment, 'id'>): PaymentOpInput => ({
         type: 'addPayment',
         payment: { ...data, id: newId(), type: data.type || 'salary', notes: data.notes || '' }
-    }, "Couldn't add payment") === 'saved';
+    });
+
+    const addPayment = async (data: Omit<Payment, 'id'>): Promise<boolean> =>
+        await changePayment(newPaymentOp(data), "Couldn't add payment") === 'saved';
+
+    const addPayments = async (list: Omit<Payment, 'id'>[]): Promise<SaveResult[]> => {
+        const changes = await Promise.all(list.map(data => storeAndSendPayment(newPaymentOp(data))));
+
+        if (changes.some(change => change.result === 'offline')) toast.paymentWaiting();
+        const failed = list.filter((_, index) => changes[index].result === 'failed');
+        if (failed.length > 0) {
+            const names = failed.map(data => employees.find(employee => employee.id === data.employeeId)?.name || 'Unknown');
+            const shown = names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} others` : names.join(', ');
+            reportPaymentFailure(`Not paid: ${shown}`, changes.find(change => change.result === 'failed')!);
+        }
+        return changes.map(change => change.result);
+    };
 
     const updatePayment = (id: string, data: Partial<Payment>): Promise<SaveResult> => {
         const { receiptPath, ...changes } = data;
@@ -1576,7 +1602,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             waitingPaymentIds, refusedPayments, retryRefusedPayment, removeRefusedPayment,
             dataLoadedAt, dataLoadFailed, balancesStatus, balancesLoadedAt, reloadData,
             entitlements, refreshEntitlements,
-            addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, updatePayment, deletePayment, addSite, updateSite, removeSite,
+            addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, addPayments, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,
             addMaterial, updateMaterial, deleteMaterial, addMaterialTransaction, deleteMaterialTransaction,
             updateProfile,

@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FocusEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
 import Link from 'next/link';
+import { DayPicker } from '@/components/DayPicker';
 import { useApp } from '@/lib/store';
 import type { SaveResult } from '@/lib/store';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, Plus, Search, Trash2, X } from 'lucide-react';
 import { Attendance, AttendanceStatus, Employee, Site } from '@/lib/types';
-import { formatDisplayDate, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
+import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 import { confirmDialog, toast } from '@/lib/feedback';
 import { getApplicableDailyRate, getAttendanceHours } from '@/lib/salary';
 import { formatCurrency } from '@/lib/currency';
@@ -74,7 +75,6 @@ export default function AttendancePage() {
     const [selectedDate, setSelectedDate] = useState(today);
     const [siteFilter, setSiteFilter] = useState('all');
     const [activeRowId, setActiveRowId] = useState<string | null>(null);
-    const dateInputRef = useRef<HTMLInputElement>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [attendanceView, setAttendanceView] = useState<AttendanceView>('quick');
     const [quickFilter, setQuickFilter] = useState<QuickFilter>('not-marked');
@@ -131,8 +131,6 @@ export default function AttendancePage() {
         list.sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '') || (a.createdAt || a.id).localeCompare(b.createdAt || b.id));
     }
 
-    const isLatestDay = selectedDate >= today;
-
     const handleSelectedDateChange = (date: string) => {
         if (!date) return;
         if (date > today) {
@@ -142,8 +140,6 @@ export default function AttendancePage() {
         setSelectedDate(date);
         setKeptIds(new Set());
     };
-
-    const handleDateChange = (days: number) => handleSelectedDateChange(shiftDate(selectedDate, days));
 
     const keepVisible = (employeeId: string) => setKeptIds(prev => new Set(prev).add(employeeId));
 
@@ -430,14 +426,6 @@ export default function AttendancePage() {
         changeQuickFilter(view === 'quick' ? 'not-marked' : 'all');
     };
 
-    const openDatePicker = () => {
-        try {
-            dateInputRef.current?.showPicker();
-        } catch {
-            dateInputRef.current?.focus();
-        }
-    };
-
     // The whole list is one Tab stop: arrows move between workers, P / H / A mark and go to the next one.
     const tabRowId = visibleEmployees.some(employee => employee.id === activeRowId) ? activeRowId : visibleEmployees[0]?.id;
 
@@ -515,30 +503,7 @@ export default function AttendancePage() {
                     <p className="page-subtitle">Mark who worked, one day at a time.</p>
                 </div>
                 <div className="att-header-tools">
-                    {!isLatestDay && (
-                        <button type="button" className="btn btn-outline" onClick={() => handleSelectedDateChange(today)}>Go to today</button>
-                    )}
-                    <div className="att-date">
-                        <button onClick={() => handleDateChange(-1)} className="icon-button" type="button" aria-label="Previous day">
-                            <ChevronLeft size={20} />
-                        </button>
-                        <div className="att-date-field">
-                            <CalendarDays size={17} aria-hidden="true" />
-                            <span aria-hidden="true">{isLatestDay ? 'Today, ' : ''}{formatDisplayDate(selectedDate)}</span>
-                            <input
-                                ref={dateInputRef}
-                                type="date"
-                                value={selectedDate}
-                                max={today}
-                                onChange={(e) => handleSelectedDateChange(e.target.value)}
-                                onClick={openDatePicker}
-                                aria-label="Attendance date"
-                            />
-                        </div>
-                        <button onClick={() => handleDateChange(1)} className="icon-button" type="button" aria-label="Next day" disabled={isLatestDay}>
-                            <ChevronRight size={20} />
-                        </button>
-                    </div>
+                    <DayPicker value={selectedDate} today={today} onChange={handleSelectedDateChange} label="Attendance date" />
                     <div className="att-toggle" role="group" aria-label="View">
                         {([['quick', 'Quick Mark'], ['card', 'Detailed View']] as const).map(([view, label]) => (
                             <button key={view} type="button" aria-pressed={attendanceView === view} onClick={() => changeView(view)}>{label}</button>

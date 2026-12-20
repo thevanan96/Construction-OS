@@ -4,10 +4,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Loader2, Paperclip, X } from 'lucide-react';
 import { Modal } from '@/components/Modal';
+import { PaymentDateField } from '@/components/PaymentDateField';
 import { getBalanceState } from '@/lib/balances';
 import { formatCurrency } from '@/lib/currency';
-import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
+import { getSriLankaDate } from '@/lib/dateUtils';
 import { confirmDialog } from '@/lib/feedback';
+import { balanceToText, getAmountError, getPaymentDateError, parseRupees } from '@/lib/paymentInput';
 import { discardReceipt, RECEIPT_FILE_TYPES, uploadReceipt } from '@/lib/receipts';
 
 interface PayModalProps {
@@ -17,25 +19,6 @@ interface PayModalProps {
     userId: string;
     onPay: (payment: { amount: number; date: string; receiptPath?: string }) => void;
     onClose: () => void;
-}
-
-/** Whole rupees from what was typed: "33000", "33,000" and "33000.00" all work. Null when it isn't a whole amount. */
-function parseRupees(text: string): number | null {
-    const cleaned = text.replace(/[,\s]/g, '');
-    return /^\d+(\.0*)?$/.test(cleaned) ? Number(cleaned) : null;
-}
-
-function getAmountError(text: string): string {
-    if (!text.trim()) return 'Type the amount to pay.';
-    const amount = parseRupees(text);
-    if (amount === null) return /^[\d,\s]*\.\d+$/.test(text.trim()) ? 'Use whole rupees, without cents.' : 'Use numbers only.';
-    return amount < 1 ? 'The amount must be Rs. 1 or more.' : '';
-}
-
-function getDateError(date: string, today: string): string {
-    if (!date) return 'Choose the payment date.';
-    if (date > today) return "The date can't be in the future.";
-    return date < '2000-01-01' ? 'Check the year.' : '';
 }
 
 /**
@@ -65,7 +48,7 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
     const today = getSriLankaDate();
     const amount = parseRupees(amountText);
     const amountError = getAmountError(amountText);
-    const dateError = getDateError(date, today);
+    const dateError = getPaymentDateError(date, today);
     const isOwed = getBalanceState(balance) === 'owed';
     const extra = amount === null ? 0 : amount - Math.max(0, balance);
     const isOverpaying = !amountError && getBalanceState(extra) === 'owed';
@@ -151,7 +134,7 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
                     type="button"
                     className="btn btn-outline btn-sm btn-block mt-4"
                     onClick={() => {
-                        setAmountText(Math.round(balance).toLocaleString('en-US'));
+                        setAmountText(balanceToText(balance));
                         amountRef.current?.focus();
                     }}
                     disabled={!isOwed}
@@ -185,23 +168,7 @@ export function PayModal({ employeeName, balance, initialDate, userId, onPay, on
                     </p>
                 </div>
 
-                <div className="mb-4">
-                    <label className="label" htmlFor={`${id}-date`}>Payment Date</label>
-                    <input
-                        ref={dateRef}
-                        id={`${id}-date`}
-                        type="date"
-                        className="input"
-                        value={date}
-                        max={today}
-                        onChange={event => setDate(event.target.value)}
-                        aria-invalid={Boolean(dateError)}
-                        aria-describedby={`${id}-date-note`}
-                    />
-                    <p id={`${id}-date-note`} className={`pay-note ${dateError ? 'pay-note-error' : date !== today ? 'pay-note-warning' : ''}`} aria-live="polite">
-                        {dateError || (date === today ? `Today, ${formatDisplayDate(date)}` : `${formatDisplayDate(date)}. This is not today.`)}
-                    </p>
-                </div>
+                <PaymentDateField ref={dateRef} value={date} today={today} error={dateError} onChange={setDate} />
 
                 <div className="mb-4">
                     <span className="label" id={`${id}-receipt`}>Receipt (Optional)</span>

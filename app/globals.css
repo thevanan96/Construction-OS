@@ -1021,100 +1021,6 @@ textarea,
   background: linear-gradient(90deg, var(--color-accent), var(--color-accent-hover));
 }
 
-.salary-card {
-  display: grid;
-  gap: 15px;
-  min-width: 0;
-}
-
-.salary-card-top {
-  display: grid;
-  grid-template-columns: 1fr;
-  align-items: start;
-  gap: 10px;
-}
-
-.salary-card .employee-cell {
-  min-width: 0;
-}
-
-.salary-card .employee-cell h3,
-.salary-card .employee-cell p {
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-
-.salary-card .employee-cell h3 {
-  line-height: 1.18;
-}
-
-.salary-card-top .rate-chip {
-  justify-self: start;
-}
-
-.salary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
-}
-
-.salary-balance {
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-soft);
-  padding: 12px;
-}
-
-.salary-balance strong {
-  display: block;
-  margin-top: 6px;
-  color: var(--color-dark);
-  font-size: 1.45rem;
-}
-
-.financial-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  min-width: 0;
-}
-
-.financial-tile {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: #fff;
-  padding: 10px;
-}
-
-.financial-tile span {
-  color: var(--color-text-muted);
-  font-size: 0.72rem;
-  font-weight: 750;
-}
-
-.financial-tile strong {
-  display: block;
-  margin-top: 5px;
-  color: var(--color-dark);
-  font-size: 0.95rem;
-  overflow-wrap: anywhere;
-}
-
-.salary-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.salary-actions-triple {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.salary-actions .btn {
-  min-width: 0;
-  padding-left: 8px;
-  padding-right: 8px;
-}
-
 .metric-card {
   display: flex;
   align-items: flex-start;
@@ -1856,10 +1762,6 @@ tbody tr:hover td {
   font-size: 0.8rem;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.salary-balance .payment-waiting-badge {
-  margin-left: 0;
 }
 
 .payment-type-badge {
@@ -3598,31 +3500,17 @@ tbody tr:hover td {
   .dashboard-grid,
   .content-grid,
   .insight-strip,
-  .financial-grid,
-  .salary-grid,
-  .salary-actions,
   .settings-layout {
     grid-template-columns: 1fr;
   }
 
-  .workbench-header,
-  .salary-card-top {
+  .workbench-header {
     align-items: stretch;
     grid-template-columns: 1fr;
   }
 
   .settings-actions {
     justify-content: stretch;
-  }
-}
-
-@media (max-width: 1180px) {
-  .salary-card-top {
-    grid-template-columns: 1fr;
-  }
-
-  .salary-card-top .rate-chip {
-    justify-self: start;
   }
 }
 
@@ -3875,9 +3763,7 @@ body {
 .modal-title,
 .metric-value,
 .insight-card strong,
-.detail-row strong,
-.financial-tile strong,
-.salary-balance strong {
+.detail-row strong {
   color: #0f172a;
 }
 
@@ -3895,8 +3781,6 @@ body {
 .workbench-panel,
 .insight-card,
 .site-summary-chip,
-.financial-tile,
-.salary-balance,
 .modal-card,
 .auth-form-container,
 .connect-card,
@@ -4077,7 +3961,6 @@ canvas {
 .workbench-panel,
 .modal-card,
 .site-card,
-.salary-card,
 .settings-form,
 .settings-summary {
   min-width: 0;
@@ -4088,9 +3971,7 @@ canvas {
 .modal-title,
 .employee-cell h3,
 .site-card h3,
-.salary-card h3,
 .detail-row strong,
-.financial-tile strong,
 .connect-item strong {
   overflow-wrap: anywhere;
 }
@@ -4105,7 +3986,6 @@ canvas {
   min-width: 720px;
 }
 
-.salary-card .table-container table,
 .modal-card .table-container table,
 .bg-white.rounded-lg.border.overflow-hidden table {
   min-width: 640px;
@@ -4190,7 +4070,6 @@ canvas {
   .content-grid,
   .page-grid,
   .insight-strip,
-  .salary-grid,
   .settings-layout,
   .features-grid-expanded,
   .marketing-card-grid,
@@ -4269,7 +4148,6 @@ canvas {
   .card-elevated,
   .workbench-panel,
   .workbench-body,
-  .salary-card,
   .settings-form,
   .settings-summary,
   .pricing-panel,
@@ -4319,13 +4197,10 @@ canvas {
     height: 34px;
   }
 
-  .form-grid,
-  .financial-grid,
-  .salary-actions {
+  .form-grid {
     grid-template-columns: 1fr !important;
   }
 
-  .salary-card-top,
   .workbench-header {
     display: grid;
     grid-template-columns: 1fr !important;
@@ -4475,8 +4350,7 @@ canvas {
   .panel,
   .page-card,
   .workbench-panel,
-  .modal-card,
-  .salary-card {
+  .modal-card {
     border-radius: 8px;
   }
 
@@ -4486,10 +4360,6 @@ canvas {
 
   .site-filter-tabs {
     grid-template-columns: 1fr;
-  }
-
-  .financial-tile {
-    padding: 9px;
   }
 
   .table-container table {
@@ -5320,69 +5190,6 @@ a.dashboard-attention-row:hover {
 }
 
 /* Payments Phase 5: balance-first payment workbench. */
-.payments-header {
-  align-items: flex-end;
-}
-
-.payments-date-control {
-  min-width: 230px;
-}
-
-.payments-search-box {
-  min-width: 320px;
-}
-
-.payments-daily-log {
-  border-color: #bfdbfe;
-  background:
-    linear-gradient(135deg, rgba(239, 246, 255, 0.95), rgba(255, 255, 255, 0.72)),
-    #fff;
-}
-
-.payments-daily-log-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-}
-
-.payment-card {
-  position: relative;
-}
-
-.payment-card-due {
-  border-color: var(--color-danger-border);
-}
-
-.payment-card-settled {
-  border-color: var(--color-success-border);
-}
-
-.payment-card-due .salary-balance {
-  background:
-    linear-gradient(135deg, rgba(254, 242, 242, 0.95), rgba(255, 255, 255, 0.72)),
-    #fff;
-}
-
-.payment-card-settled .salary-balance {
-  background:
-    linear-gradient(135deg, rgba(236, 253, 245, 0.95), rgba(255, 255, 255, 0.72)),
-    #fff;
-}
-
-.insight-card .insight-card-note {
-  margin: 4px 0 0;
-  color: var(--color-text-muted);
-  font-size: 0.8rem;
-  line-height: 1.4;
-}
-
-.payment-card-note {
-  margin-top: 4px;
-  color: var(--color-text-muted);
-  font-size: 0.78rem;
-  font-weight: 650;
-}
 
 .payment-modal-balance {
   border: 1px solid var(--color-border);
@@ -5391,28 +5198,6 @@ a.dashboard-attention-row:hover {
   padding: 12px;
   margin-bottom: 16px;
   font-size: 0.88rem;
-}
-
-@media (max-width: 900px) {
-  .payments-header {
-    align-items: stretch;
-  }
-
-  .payments-date-control,
-  .payments-search-box {
-    min-width: 0;
-    width: 100%;
-  }
-
-  .payments-daily-log-header {
-    align-items: flex-start;
-  }
-}
-
-@media (max-width: 520px) {
-  .payments-daily-log-header {
-    display: grid;
-  }
 }
 
 /* Settings Phase 6: clearer account sections and safer danger zone. */
@@ -6483,11 +6268,15 @@ a.dashboard-attention-row:hover {
   overflow-wrap: anywhere;
 }
 
-/* Attendance buttons sit on the right, so keep the Undo message clear of them. */
+/* Buttons sit on the right of these lists, so keep messages clear of them. */
 @media (min-width: 641px) {
-  body:has(.attendance-page) .toast-region {
+  body:has(.attendance-page, .payments-page) .toast-region {
     right: auto;
     left: 20px;
+  }
+
+  body:has(.pay-select-bar) .toast-region {
+    bottom: 96px;
   }
 }
 
@@ -8459,5 +8248,286 @@ h3.pricing-card-heading {
 
   .att-day-head {
     display: none;
+  }
+}
+
+/* Payments: one short row per worker. */
+.pay-summary {
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 32px;
+}
+
+.pay-summary strong {
+  margin-left: 4px;
+}
+
+.pay-summary .pay-summary-due strong {
+  color: #b91c1c;
+  font-size: 1.35rem;
+}
+
+.att-toggle button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pay-table {
+  width: 100%;
+}
+
+.pay-list {
+  border-top: 1px solid #e2e8f0;
+}
+
+.pay-table thead th {
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pay-table tbody :is(th, td) {
+  height: 48px;
+  padding: 5px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  background: transparent;
+  color: #334155;
+  font-size: 0.9rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pay-table tbody th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pay-table tr > :last-child {
+  padding-right: 16px;
+}
+
+.pay-table tr:hover > :is(th, td),
+.pay-table tr.is-selected > :is(th, td) {
+  background: #fffbeb;
+}
+
+.pay-table thead tr:hover > th {
+  background: #f1f5f9;
+}
+
+.pay-table .pay-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pay-table .pay-tick {
+  width: 44px;
+  padding-left: 16px;
+}
+
+.pay-tick input {
+  display: block;
+  width: 18px;
+  height: 18px;
+  accent-color: #0f172a;
+  cursor: pointer;
+}
+
+.pay-tick input:disabled {
+  cursor: not-allowed;
+}
+
+.pay-worker {
+  color: #0f172a;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.pay-role {
+  margin-left: 4px;
+  color: #475569;
+  font-size: 0.85rem;
+}
+
+.pay-table tbody .pay-balance {
+  color: #0f172a;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.pay-table tbody .pay-balance.is-owed {
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+.pay-table tbody .pay-status {
+  color: #475569;
+  font-size: 0.85rem;
+}
+
+.pay-status strong {
+  color: #047857;
+}
+
+.pay-status .payment-waiting-badge {
+  display: table;
+  margin: 2px 0 0;
+}
+
+.pay-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pay-row-actions .btn {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 0.85rem;
+}
+
+/* Always at the bottom of the window. The page gets room below so the last row is never covered. */
+.payments-page:has(.pay-select-bar) {
+  padding-bottom: 112px;
+}
+
+.pay-select-bar {
+  position: fixed;
+  right: max(32px, calc(50% - 640px));
+  bottom: 16px;
+  left: max(32px, calc(50% - 640px));
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-radius: 12px;
+  background: #0f172a;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.3);
+  color: #fff;
+  padding: 12px 16px;
+}
+
+.pay-select-bar strong {
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-select-bar .btn {
+  margin-left: auto;
+}
+
+.pay-select-clear {
+  min-height: 32px;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.pay-select-bar button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.modal-card.pay-many-modal {
+  max-width: 600px;
+}
+
+.modal-card.payment-log-modal {
+  max-width: 820px;
+}
+
+.pay-log-notes {
+  overflow-wrap: anywhere;
+}
+
+/* The list scrolls, so the total and the buttons are always in view. */
+.pay-many-list {
+  max-height: max(150px, calc(100vh - 470px));
+  overflow-y: auto;
+  border-block: 1px solid #e2e8f0;
+}
+
+.pay-many-list thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.pay-many-amount.input {
+  width: 140px;
+  min-height: 36px;
+  height: 36px;
+  margin-left: auto;
+  font-weight: 700;
+  text-align: right;
+}
+
+.pay-many-note {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  white-space: normal;
+}
+
+.pay-many-note:empty {
+  display: none;
+}
+
+.pay-many-total {
+  display: flex;
+  justify-content: space-between;
+  padding: 14px 0;
+  color: #0f172a;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-details-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin-bottom: 24px;
+}
+
+.pay-details-summary dt {
+  color: #475569;
+  font-size: 0.85rem;
+}
+
+.pay-details-summary dd {
+  color: #0f172a;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1199px) {
+  .pay-summary {
+    column-gap: 22px;
+  }
+
+  .pay-list .pay-wide {
+    display: none;
+  }
+
+  .pay-table thead th,
+  .pay-table tbody :is(th, td) {
+    padding-inline: 8px;
+  }
+
+  .pay-row-actions .btn {
+    padding: 0 9px;
+  }
+}
+
+/* Let the subtitle wrap before the buttons do. */
+@media (min-width: 961px) {
+  .payments-page .att-header-tools {
+    flex: none;
   }
 }

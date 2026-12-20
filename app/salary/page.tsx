@@ -9,16 +9,17 @@ import { BalancesNotice } from '@/components/BalancesNotice';
 import { UnsentPayments } from '@/components/UnsentPayments';
 import { Modal } from '@/components/Modal';
 import { PayModal } from '@/components/PayModal';
+import { PayManyModal } from '@/components/PayManyModal';
+import { DayPicker } from '@/components/DayPicker';
 import { confirmDialog, toast } from '@/lib/feedback';
-import { AlertTriangle, BadgeDollarSign, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FileText, Loader2, Paperclip, Pencil, Receipt, Search, Timer, Trash2, Wallet, X } from 'lucide-react';
-import { formatDisplayDate, getCurrentMonthRange, getSriLankaDate, shiftDate } from '@/lib/dateUtils';
+import { Download, Loader2, Paperclip, Pencil, Search, Trash2, X } from 'lucide-react';
+import { formatDisplayDate, getCurrentMonthRange, getSriLankaDate } from '@/lib/dateUtils';
 import { Employee } from '@/lib/types';
 import { getBalanceTotals, getWorkerBalance } from '@/lib/balances';
 import { calculateAttendanceSegmentCosts, getAttendanceHours } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
 import { getAttachmentSignedUrl } from '@/lib/storage';
 import { discardReceipt, RECEIPT_FILE_TYPES, uploadReceipt } from '@/lib/receipts';
-import { AttachmentImage } from '@/components/AttachmentImage';
 import { formatCurrency } from '@/lib/currency';
 
 const formatPaymentType = (type?: string) => {
@@ -27,8 +28,10 @@ const formatPaymentType = (type?: string) => {
     return 'Salary';
 };
 
+type PaymentFilter = 'all' | 'owed' | 'paid' | 'settled';
+
 export default function SalaryPage() {
-    const { employees, attendance, payments, user, addPayment, updatePayment, deletePayment, sites, balancesStatus, waitingPaymentIds } = useApp();
+    const { employees, attendance, payments, user, addPayment, addPayments, updatePayment, deletePayment, sites, balancesStatus, waitingPaymentIds } = useApp();
     // Without every pay record, the amounts owed would be wrong, so none are shown and Pay is off.
     const balancesKnown = balancesStatus === 'ready' || balancesStatus === 'stale';
     const showAmount = (amount: number) => balancesKnown ? formatCurrency(amount) : '—';
@@ -39,6 +42,10 @@ export default function SalaryPage() {
     const [selectedDate, setSelectedDate] = useState(today);
     const [isPaymentLogOpen, setIsPaymentLogOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
+    const [filter, setFilter] = useState<PaymentFilter>('all');
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    // The workers in the open "Pay several" window, fixed when it opens.
+    const [payingIds, setPayingIds] = useState<string[] | null>(null);
 
     // Edit Payment State
     const [editingPayment, setEditingPayment] = useState<{ id: string, amount: string, date: string, notes: string, receiptPath?: string } | null>(null);
@@ -151,6 +158,23 @@ export default function SalaryPage() {
         if (saved) toast.success(`Payment of ${formatCurrency(amount)} recorded`, { description: `${employee.name}, ${formatDisplayDate(date)}` });
     };
 
+    const handlePayMany = async (list: { employeeId: string; amount: number }[], date: string) => {
+        if (!balancesKnown) return;
+
+        setSelectedIds(new Set());
+        const results = await addPayments(list.map(item => ({ ...item, date, type: 'salary' as const, notes: 'Manual Payment' })));
+
+        const saved = list.filter((_, index) => results[index] === 'saved');
+        if (saved.length > 0) {
+            toast.success(`${saved.length === 1 ? '1 payment' : `${saved.length} payments`} recorded`, {
+                description: `${formatCurrency(saved.reduce((sum, item) => sum + item.amount, 0))} in total, ${formatDisplayDate(date)}`,
+            });
+        }
+        // Tick the ones that failed again, so they can be tried without looking for them.
+        const failedIds = list.filter((_, index) => results[index] === 'failed').map(item => item.employeeId);
+        if (failedIds.length > 0) setSelectedIds(prev => new Set([...prev, ...failedIds]));
+    };
+
     const handleDeletePayment = async (payment: { id: string; amount: number; date: string }) => {
         const confirmed = await confirmDialog({
             title: `Delete payment of ${formatCurrency(payment.amount)}?`,
@@ -170,15 +194,49 @@ export default function SalaryPage() {
         employee,
         financials: getFinancials(employee),
     }));
-    const filteredFinancials = employeeFinancials
-        .filter(({ employee }) =>
-            employee.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            employee.role.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (employee.nic && employee.nic.toLowerCase().includes(searchTerm.toLowerCase()))
-        )
+    type FinancialRow = (typeof employeeFinancials)[number];
+    const isOwed = ({ financials }: FinancialRow) => financials.state === 'owed';
+
+    const query = searchTerm.trim().toLowerCase();
+    const searchedFinancials = employeeFinancials
+        .filter(({ employee }) => [employee.name, employee.role, employee.nic].some(text => text?.toLowerCase().includes(query)))
         .sort((a, b) => balancesKnown
             ? b.financials.balance - a.financials.balance
             : a.employee.name.localeCompare(b.employee.name));
+    const paidOnDateIds = new Set(todaysPayments.map(payment => payment.employeeId));
+    const isPastDay = selectedDate !== today;
+    const filterOptions: { value: PaymentFilter; label: string; matches: (row: FinancialRow) => boolean }[] = [
+        { value: 'all', label: 'All', matches: () => true },
+        { value: 'owed', label: 'Balance Due', matches: isOwed },
+        { value: 'paid', label: isPastDay ? 'Paid That Day' : 'Paid Today', matches: ({ employee }) => paidOnDateIds.has(employee.id) },
+        { value: 'settled', label: 'Settled', matches: row => !isOwed(row) },
+    ];
+    // Without balances the filters can't be trusted, so everyone is listed.
+    const activeFilter = filterOptions.find(option => option.value === (balancesKnown ? filter : 'all'))!;
+    const filteredFinancials = searchedFinancials.filter(activeFilter.matches);
+
+    // Only workers with a balance can be ticked. Ticks stay when the search or filter changes.
+    const selectedRows = balancesKnown ? employeeFinancials.filter(row => selectedIds.has(row.employee.id) && isOwed(row)) : [];
+    const selectableRows = balancesKnown ? filteredFinancials.filter(isOwed) : [];
+    const visibleSelectedCount = selectableRows.filter(({ employee }) => selectedIds.has(employee.id)).length;
+    const hiddenSelectedCount = selectedRows.length - visibleSelectedCount;
+    const payingWorkers = payingIds
+        ? employeeFinancials
+            .filter(({ employee }) => payingIds.includes(employee.id))
+            .sort((a, b) => payingIds.indexOf(a.employee.id) - payingIds.indexOf(b.employee.id))
+            .map(({ employee, financials }) => ({ id: employee.id, name: employee.name, balance: financials.balance }))
+        : [];
+
+    const toggleSelected = (ids: string[], isSelected: boolean) => setSelectedIds(prev => {
+        const next = new Set(prev);
+        ids.forEach(id => isSelected ? next.add(id) : next.delete(id));
+        return next;
+    });
+
+    const openPayMany = () => setPayingIds(
+        [...selectedRows].sort((a, b) => b.financials.balance - a.financials.balance).map(({ employee }) => employee.id)
+    );
+
     const totalEarnedAll = employeeFinancials.reduce((sum, item) => sum + item.financials.totalEarned, 0);
     const totalPaidAll = employeeFinancials.reduce((sum, item) => sum + item.financials.totalPaid, 0);
     const { workersOwed, workersPaidAhead, youOwe, paidAhead } = getBalanceTotals(employeeFinancials.map(item => item.financials));
@@ -215,291 +273,278 @@ export default function SalaryPage() {
         );
     };
 
+    const renderEmptyState = () => {
+        if (employees.length === 0) {
+            return (
+                <div className="att-empty">
+                    <h3>{balancesKnown ? 'No workers yet' : "Workers haven't loaded"}</h3>
+                    <p>{balancesKnown ? 'Add your workers first, then pay them here.' : 'They will show here once they load.'}</p>
+                    {balancesKnown && <Link href="/employees" className="btn btn-outline">Go to Employees</Link>}
+                </div>
+            );
+        }
+        if (searchedFinancials.length === 0) {
+            return (
+                <div className="att-empty">
+                    <h3>No worker matches “{searchTerm.trim()}”</h3>
+                    <p>Search looks at names, roles and NIC numbers.</p>
+                    <button type="button" className="btn btn-outline" onClick={() => setSearchTerm('')}>Clear search</button>
+                </div>
+            );
+        }
+        return (
+            <div className="att-empty">
+                <h3>Nobody under “{activeFilter.label}”</h3>
+                <p>{query ? 'Workers match your search, but this filter hides them.' : 'Show all workers to see the full list.'}</p>
+                <button type="button" className="btn btn-outline" onClick={() => setFilter('all')}>Show all</button>
+            </div>
+        );
+    };
+
     return (
         <div className="shell payments-page">
             <PlanNotice feature="wages" />
-            <div className="page-header payments-header flex-col md:flex-row gap-4 items-start md:items-end">
+            <header className="att-header">
                 <div>
-                    <div className="page-kicker">Payroll</div>
                     <h1 className="page-title">Payments</h1>
-                    <p className="page-subtitle">Prioritize balances, record payments, and review worker ledgers from one workbench.</p>
+                    <p className="page-subtitle">See who has a balance due, and pay one or many.</p>
                 </div>
-
-                <div className="date-control payments-date-control">
-                    <button onClick={() => handleDateChange(shiftDate(selectedDate, -1))} className="icon-button" type="button" aria-label="Previous day">
-                        <ChevronLeft size={20} />
+                <div className="att-header-tools">
+                    <DayPicker value={selectedDate} today={today} onChange={handleDateChange} label="Payment date" />
+                    <button type="button" className="btn btn-outline" onClick={() => setIsPaymentLogOpen(true)} disabled={!balancesKnown}>
+                        Payment Log{balancesKnown && ` (${todaysPayments.length})`}
                     </button>
-                    <input
-                        type="date"
-                        aria-label="Payment date"
-                        value={selectedDate}
-                        max={today}
-                        onChange={(e) => handleDateChange(e.target.value)}
-                        className="input"
-                    />
-                    <button onClick={() => handleDateChange(shiftDate(selectedDate, 1))} disabled={selectedDate >= today} className="icon-button" type="button" aria-label="Next day">
-                        <ChevronRight size={20} />
+                    <button type="button" className="btn btn-outline" onClick={handleExportLedgerCSV} disabled={filteredFinancials.length === 0 || !balancesKnown}>
+                        <Download size={16} aria-hidden="true" />
+                        Export CSV
                     </button>
                 </div>
-            </div>
+            </header>
 
             <BalancesNotice />
             <UnsentPayments />
 
-            <div className="insight-strip">
-                <div className="insight-card">
-                    <div>
-                        <span>Total Earned</span>
-                        <strong>{showAmount(totalEarnedAll)}</strong>
-                    </div>
-                    <div className="soft-icon info">
-                        <BadgeDollarSign size={20} />
-                    </div>
+            <section className="workbench-panel att-panel" aria-label="Workers and balances">
+                <div className="att-summary pay-summary">
+                    <p className={youOwe > 0 && balancesKnown ? 'pay-summary-due' : ''}>Balance Due <strong>{showAmount(youOwe)}</strong></p>
+                    <p>Workers with a balance <strong>{balancesKnown ? workersOwed.length : '—'}</strong></p>
+                    {balancesKnown && workersPaidAhead.length > 0 && (
+                        <p>Paid Ahead <strong>{formatCurrency(paidAhead)}</strong></p>
+                    )}
+                    <p>Total Earned <strong>{showAmount(totalEarnedAll)}</strong></p>
+                    <p>Paid All Time <strong>{showAmount(totalPaidAll)}</strong></p>
                 </div>
-                <div className="insight-card">
-                    <div>
-                        <span>Paid All Time</span>
-                        <strong>{showAmount(totalPaidAll)}</strong>
-                    </div>
-                    <div className="soft-icon">
-                        <Wallet size={20} />
-                    </div>
-                </div>
-                <div className="insight-card">
-                    <div>
-                        <span>Balance Due</span>
-                        <strong>{showAmount(youOwe)}</strong>
-                        {balancesKnown && (
-                            <p className="insight-card-note">
-                                {workersOwed.length} {workersOwed.length === 1 ? 'worker' : 'workers'}
-                                {workersPaidAhead.length > 0 && `. ${formatCurrency(paidAhead)} paid ahead to ${workersPaidAhead.length === 1 ? '1 other' : `${workersPaidAhead.length} others`}`}
-                            </p>
-                        )}
-                    </div>
-                    <div className="soft-icon danger">
-                        <AlertTriangle size={20} />
-                    </div>
-                </div>
-                <div className="insight-card">
-                    <div>
-                        <span>Paid Today</span>
-                        <strong>{showAmount(totalPaidToday)}</strong>
-                    </div>
-                    <div className="soft-icon primary">
-                        <Timer size={20} />
-                    </div>
-                </div>
-            </div>
 
-
-            {/* Daily Payment Summary */}
-            <div className="panel payments-daily-log mb-8">
-                <div
-                    className="payments-daily-log-header cursor-pointer select-none"
-                    onClick={() => setIsPaymentLogOpen(!isPaymentLogOpen)}
-                >
-                    <div className="flex items-center gap-2">
-                        <h2 className="text-lg font-bold text-blue-900">Payment Log for {selectedDate}</h2>
-                        {isPaymentLogOpen ? <ChevronUp size={20} className="text-blue-700" /> : <ChevronDown size={20} className="text-blue-700" />}
-                    </div>
-                    <div className="flex items-center gap-3">
-                        {balancesKnown && todaysPayments.length > 0 && (
+                <div className="att-filters">
+                    <div className="att-toggle" role="group" aria-label="Filter workers">
+                        {filterOptions.map(option => (
                             <button
+                                key={option.value}
                                 type="button"
-                                className="btn btn-outline btn-sm"
-                                onClick={(e) => { e.stopPropagation(); handleExportPaymentLogCSV(); }}
+                                aria-pressed={activeFilter.value === option.value}
+                                onClick={() => setFilter(option.value)}
+                                disabled={!balancesKnown && option.value !== 'all'}
                             >
-                                <Download size={16} />
-                                Export CSV
+                                {option.label}{' '}
+                                {(balancesKnown || option.value === 'all') && <span>{searchedFinancials.filter(option.matches).length}</span>}
                             </button>
+                        ))}
+                    </div>
+                    <div className="att-search">
+                        <Search size={17} aria-hidden="true" />
+                        <input
+                            type="text"
+                            placeholder="Search name, role or NIC"
+                            aria-label="Search workers by name, role or NIC"
+                            value={searchTerm}
+                            onChange={event => setSearchTerm(event.target.value)}
+                            onKeyDown={event => { if (event.key === 'Escape') setSearchTerm(''); }}
+                        />
+                        {searchTerm && (
+                            <button type="button" onClick={() => setSearchTerm('')} aria-label="Clear search"><X size={16} /></button>
                         )}
-                        <span className="text-2xl font-bold text-blue-700">{showAmount(totalPaidToday)}</span>
                     </div>
                 </div>
 
-                {isPaymentLogOpen && (
-                    <div className="mt-4">
-                        {!balancesKnown ? (
-                            <p className="text-sm text-blue-900">Payments haven&apos;t loaded.</p>
-                        ) : todaysPayments.length > 0 ? (
-                            <div className="bg-white rounded-lg border border-blue-100 overflow-hidden">
-                                <table className="w-full text-sm text-left">
-                                    <thead className="bg-blue-50/50 text-blue-900">
-                                        <tr>
-                                            <th className="p-3">Employee</th>
-                                            <th className="p-3">Type</th>
-                                            <th className="p-3">Notes</th>
-                                            <th className="p-3 text-right">Amount</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {todaysPayments.map(p => {
-                                            const emp = employees.find(e => e.id === p.employeeId);
-                                            return (
-                                                <tr key={p.id} className="border-t border-blue-50">
-                                                    <td className="p-3 font-medium">{emp?.name || 'Unknown'}</td>
-                                                    <td className="p-3">
-                                                        <span className={`payment-type-badge payment-type-${p.type || 'salary'}`}>{formatPaymentType(p.type)}</span>
-                                                        {waitingPaymentIds.includes(p.id) && <span className="payment-waiting-badge">Waiting to send</span>}
-                                                    </td>
-                                                    <td className="p-3 text-gray-500">
-                                                        {p.notes}
-                                                        {p.receiptPath && (
-                                                            <button
-                                                                type="button"
-                                                                className="receipt-attachment-link ml-2"
-                                                                onClick={() => handleOpenReceipt(p.receiptPath!)}
-                                                                title="View receipt"
-                                                            >
-                                                                <Paperclip size={12} />
-                                                                Receipt
-                                                            </button>
-                                                        )}
-                                                    </td>
-                                                    <td className="p-3 text-right font-mono font-bold">{formatCurrency(p.amount)}</td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        ) : (
-                            <p className="text-sm text-blue-400 italic">No payments recorded for this date.</p>
-                        )}
-                    </div>
+                {filteredFinancials.length === 0 ? renderEmptyState() : (
+                    <table className="pay-table pay-list">
+                        <thead>
+                            <tr>
+                                <th scope="col" className="pay-tick">
+                                    <input
+                                        type="checkbox"
+                                        aria-label="Select everyone shown with a balance due"
+                                        title="Select everyone shown with a balance due"
+                                        ref={element => {
+                                            if (element) element.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < selectableRows.length;
+                                        }}
+                                        checked={selectableRows.length > 0 && visibleSelectedCount === selectableRows.length}
+                                        disabled={selectableRows.length === 0}
+                                        onChange={event => toggleSelected(selectableRows.map(({ employee }) => employee.id), event.target.checked)}
+                                    />
+                                </th>
+                                <th scope="col">Worker</th>
+                                <th scope="col" className="pay-number pay-wide">Rate</th>
+                                <th scope="col" className="pay-number pay-wide">Hours</th>
+                                <th scope="col" className="pay-number">Earned</th>
+                                <th scope="col" className="pay-number">Paid</th>
+                                <th scope="col" className="pay-number">Balance</th>
+                                <th scope="col">Status</th>
+                                <th scope="col"><span className="sr-only">Actions</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {filteredFinancials.map(({ employee: emp, financials }) => {
+                                const { totalEarned, totalPaid, balance, totalHours, state } = financials;
+                                const owed = balancesKnown && state === 'owed';
+                                const isSelected = owed && selectedIds.has(emp.id);
+                                const isPaidOnDate = balancesKnown && paidOnDateIds.has(emp.id);
+                                return (
+                                    <tr key={emp.id} className={isSelected ? 'is-selected' : ''}>
+                                        <td className="pay-tick">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={`Select ${emp.name}`}
+                                                checked={isSelected}
+                                                disabled={!owed}
+                                                onChange={event => toggleSelected([emp.id], event.target.checked)}
+                                            />
+                                        </td>
+                                        <th scope="row">
+                                            <span className="pay-worker">{emp.name}</span> <span className="pay-role">{emp.role}</span>
+                                        </th>
+                                        <td className="pay-number pay-wide">{formatCurrency(emp.dailyRate)}</td>
+                                        <td className="pay-number pay-wide">{balancesKnown ? totalHours.toFixed(1) : '—'}</td>
+                                        <td className="pay-number">{showAmount(totalEarned)}</td>
+                                        <td className="pay-number">{showAmount(totalPaid)}</td>
+                                        <td className={`pay-number pay-balance ${owed ? 'is-owed' : ''}`}>{showAmount(state === 'settled' ? 0 : balance)}</td>
+                                        <td className="pay-status">
+                                            {!balancesKnown ? 'Not loaded'
+                                                : isPaidOnDate ? <strong>{isPastDay ? `Paid ${formatDisplayDate(selectedDate)}` : 'Paid today'}</strong>
+                                                    : owed ? 'Payment recommended' : 'No outstanding balance'}
+                                            {payments.some(p => p.employeeId === emp.id && waitingPaymentIds.includes(p.id)) && (
+                                                <span className="payment-waiting-badge">Payment waiting to send</span>
+                                            )}
+                                        </td>
+                                        <td>
+                                            <div className="pay-row-actions">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setViewDetailsEmployee(emp.id)}
+                                                    className="btn btn-outline"
+                                                    disabled={!balancesKnown}
+                                                    aria-label={`Details for ${emp.name}`}
+                                                >
+                                                    Details
+                                                </button>
+                                                <Link
+                                                    href={`/salary/payslip/${emp.id}?start=${currentMonthRange.start}&end=${currentMonthRange.end}`}
+                                                    className="btn btn-outline"
+                                                    aria-label={`Payslip for ${emp.name}`}
+                                                >
+                                                    Payslip
+                                                </Link>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedEmployee(emp.id)}
+                                                    className={`btn ${owed && selectedRows.length === 0 ? 'btn-primary' : 'btn-outline'}`}
+                                                    disabled={!balancesKnown}
+                                                    aria-label={`Pay ${emp.name}`}
+                                                >
+                                                    Pay
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
                 )}
-            </div>
+            </section>
 
-            <div className="workbench-panel">
-                <div className="workbench-header">
-                    <div>
-                        <h2 className="workbench-title">Payment Workbench</h2>
-                        <p className="workbench-meta">{balancesKnown ? 'Highest balances appear first. ' : ''}Showing {filteredFinancials.length} of {employees.length} employees.</p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <div className="search-box payments-search-box">
-                            <Search size={18} className="text-[var(--color-text-muted)]" />
-                            <input
-                                type="text"
-                                placeholder="Search employee, role, or NIC..."
-                                className="input"
-                                value={searchTerm}
-                                onChange={(e) => setSearchTerm(e.target.value)}
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            onClick={handleExportLedgerCSV}
-                            disabled={filteredFinancials.length === 0 || !balancesKnown}
-                        >
-                            <Download size={16} />
-                            Export CSV
-                        </button>
-                    </div>
+            {selectedRows.length > 0 && (
+                <div className="pay-select-bar" role="region" aria-label="Selected workers">
+                    <span aria-live="polite">
+                        {selectedRows.length === 1 ? '1 worker' : `${selectedRows.length} workers`} selected
+                        {hiddenSelectedCount > 0 && ` (${hiddenSelectedCount} not shown here)`}
+                    </span>
+                    <strong>{formatCurrency(selectedRows.reduce((sum, { financials }) => sum + financials.balance, 0))}</strong>
+                    <button type="button" className="pay-select-clear" onClick={() => setSelectedIds(new Set())}>Clear</button>
+                    <button type="button" className="btn btn-primary" onClick={openPayMany}>Pay Selected</button>
                 </div>
-                <div className="workbench-body">
-            {employees.length === 0 ? (
-                <div className="empty-state">
-                    <div>
-                        <BadgeDollarSign size={44} className="mx-auto" />
-                        <h3>{balancesKnown ? 'No employees yet' : "Workers haven't loaded"}</h3>
-                        <p>{balancesKnown ? 'Add employees before recording payments.' : 'They will show here once they load.'}</p>
-                    </div>
-                </div>
-            ) : (
-                filteredFinancials.length === 0 ? (
-                    <div className="empty-state">
-                        <div>
-                            <Search size={44} className="mx-auto" />
-                            <h3>No payment records found</h3>
-                            <p>Try a different employee name, role, or NIC.</p>
-                        </div>
-                    </div>
-                ) : (
-                <div className="salary-grid">
-                    {filteredFinancials.map(({ employee: emp, financials }) => {
-                        const { totalEarned, totalPaid, balance, totalHours, state } = financials;
-                        return (
-                            <div key={emp.id} className={`card card-interactive salary-card payment-card ${!balancesKnown ? '' : state === 'owed' ? 'payment-card-due' : 'payment-card-settled'}`}>
-                                <div className="salary-card-top">
-                                    <div className="employee-cell">
-                                        <AttachmentImage
-                                            bucket="employee-photos"
-                                            path={emp.photoPath}
-                                            alt={emp.name}
-                                            className="avatar-sm avatar-photo"
-                                            fallback={<div className="avatar-sm">{emp.name.charAt(0).toUpperCase()}</div>}
-                                        />
-                                        <div>
-                                            <h3 className="font-bold text-lg text-[var(--color-dark)]">{emp.name}</h3>
-                                            <p className="text-sm text-[var(--color-text-muted)]">{emp.role}</p>
-                                        </div>
-                                    </div>
-                                    <span className="rate-chip"><span>Rate</span>{formatCurrency(emp.dailyRate)}</span>
-                                </div>
-
-                                <div className="salary-balance">
-                                    <span className="metric-label">{!balancesKnown || state === 'owed' ? 'Balance Due' : 'Settled Balance'}</span>
-                                    <strong className={balancesKnown && state === 'owed' ? 'text-danger' : ''}>
-                                        {showAmount(state === 'settled' ? 0 : balance)}
-                                    </strong>
-                                    <p className="payment-card-note">
-                                        {!balancesKnown ? 'Not loaded' : state === 'owed' ? 'Payment recommended' : 'No outstanding balance'}
-                                    </p>
-                                    {payments.some(p => p.employeeId === emp.id && waitingPaymentIds.includes(p.id)) && (
-                                        <span className="payment-waiting-badge">Payment waiting to send</span>
-                                    )}
-                                </div>
-
-                                <div className="financial-grid">
-                                    <div className="financial-tile">
-                                        <span>Hours</span>
-                                        <strong>{balancesKnown ? totalHours.toFixed(1) : '—'}</strong>
-                                    </div>
-                                    <div className="financial-tile">
-                                        <span>Earned</span>
-                                        <strong>{showAmount(totalEarned)}</strong>
-                                    </div>
-                                    <div className="financial-tile">
-                                        <span>Paid</span>
-                                        <strong className="text-success">{showAmount(totalPaid)}</strong>
-                                    </div>
-                                </div>
-
-                                <div className="salary-actions salary-actions-triple">
-                                    <button
-                                        onClick={() => setViewDetailsEmployee(emp.id)}
-                                        className="btn btn-outline"
-                                        disabled={!balancesKnown}
-                                    >
-                                        <FileText size={18} />
-                                        Details
-                                    </button>
-                                    <Link
-                                        href={`/salary/payslip/${emp.id}?start=${currentMonthRange.start}&end=${currentMonthRange.end}`}
-                                        className="btn btn-outline"
-                                    >
-                                        <Receipt size={18} />
-                                        Payslip
-                                    </Link>
-                                    <button
-                                        onClick={() => setSelectedEmployee(emp.id)}
-                                        className="btn btn-primary"
-                                        disabled={!balancesKnown}
-                                    >
-                                        <BadgeDollarSign size={18} />
-                                        Pay
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
-                )
             )}
-                </div>
-            </div>
+
+            {payingWorkers.length > 0 && (
+                <PayManyModal
+                    workers={payingWorkers}
+                    initialDate={selectedDate}
+                    onPay={handlePayMany}
+                    onClose={() => setPayingIds(null)}
+                />
+            )}
+
+            {isPaymentLogOpen && (
+                <Modal onClose={() => setIsPaymentLogOpen(false)} className="payment-log-modal">
+                    <div className="modal-header">
+                        <div>
+                            <h2 className="modal-title">Payment Log</h2>
+                            <p className="modal-subtitle">{isPastDay ? '' : 'Today, '}{formatDisplayDate(selectedDate)}. Total paid: {showAmount(totalPaidToday)}</p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                            {todaysPayments.length > 0 && (
+                                <button type="button" className="btn btn-outline btn-sm" onClick={handleExportPaymentLogCSV}>
+                                    <Download size={16} aria-hidden="true" />
+                                    Export CSV
+                                </button>
+                            )}
+                            <button onClick={() => setIsPaymentLogOpen(false)} className="icon-button" type="button" aria-label="Close">
+                                <X size={20} />
+                            </button>
+                        </div>
+                    </div>
+                    {todaysPayments.length === 0 ? (
+                        <p className="modal-subtitle">No payments recorded for this date.</p>
+                    ) : (
+                        <table className="pay-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Worker</th>
+                                    <th scope="col">Type</th>
+                                    <th scope="col">Notes</th>
+                                    <th scope="col" className="pay-number">Amount</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {todaysPayments.map(p => (
+                                    <tr key={p.id}>
+                                        <th scope="row"><span className="pay-worker">{employees.find(e => e.id === p.employeeId)?.name || 'Unknown'}</span></th>
+                                        <td>
+                                            <span className={`payment-type-badge payment-type-${p.type || 'salary'}`}>{formatPaymentType(p.type)}</span>
+                                            {waitingPaymentIds.includes(p.id) && <span className="payment-waiting-badge">Waiting to send</span>}
+                                        </td>
+                                        <td className="pay-log-notes">
+                                            {p.notes}
+                                            {p.receiptPath && (
+                                                <button
+                                                    type="button"
+                                                    className="receipt-attachment-link ml-2"
+                                                    onClick={() => handleOpenReceipt(p.receiptPath!)}
+                                                    title="View receipt"
+                                                >
+                                                    <Paperclip size={12} />
+                                                    Receipt
+                                                </button>
+                                            )}
+                                        </td>
+                                        <td className="pay-number"><strong>{formatCurrency(p.amount)}</strong></td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
+                </Modal>
+            )}
 
             {/* Details Modal */}
             {
@@ -514,6 +559,18 @@ export default function SalaryPage() {
                                 <X size={24} />
                             </button>
                         </div>
+
+                        <dl className="pay-details-summary">
+                            {[
+                                ['Rate', formatCurrency(detailsEmployee.dailyRate)],
+                                ['Hours', getFinancials(detailsEmployee).totalHours.toFixed(1)],
+                                ['Earned', showAmount(getFinancials(detailsEmployee).totalEarned)],
+                                ['Paid', showAmount(getFinancials(detailsEmployee).totalPaid)],
+                                ['Balance', showAmount(getFinancials(detailsEmployee).balance)],
+                            ].map(([label, value]) => (
+                                <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+                            ))}
+                        </dl>
 
                         <div className="mb-8">
                             <h3 className="label mb-3">Attendance History</h3>
