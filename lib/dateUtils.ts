@@ -36,14 +36,17 @@ export function shiftDate(value: string, days: number): string {
 }
 
 /**
- * Returns the first and last day of the current month (Asia/Colombo) as YYYY-MM-DD strings.
+ * Returns the first and last day of a month (Asia/Colombo) as YYYY-MM-DD strings.
+ * 0 is the current month and -1 is the month before.
  */
-export function getCurrentMonthRange(): { start: string; end: string } {
+export function getMonthRange(offset = 0): { start: string; end: string } {
     const [year, month] = getSriLankaDate().split('-').map(Number);
-    const start = toDateString(new Date(Date.UTC(year, month - 1, 1)));
-    const end = toDateString(new Date(Date.UTC(year, month, 0)));
+    const start = toDateString(new Date(Date.UTC(year, month - 1 + offset, 1)));
+    const end = toDateString(new Date(Date.UTC(year, month + offset, 0)));
     return { start, end };
 }
+
+export const getCurrentMonthRange = () => getMonthRange();
 
 /**
  * Formats a YYYY-MM-DD string for display, e.g. "Wed, 10 Dec 2026".

@@ -5588,8 +5588,77 @@ a.dashboard-attention-row:hover {
 
 .reports-filter-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 1.2fr) repeat(2, minmax(170px, 0.8fr));
+  grid-template-columns: minmax(200px, 1.2fr) auto repeat(2, minmax(150px, 0.8fr));
   gap: 14px;
+}
+
+.reports-period-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  min-height: 42px;
+  margin-bottom: 0;
+  box-shadow: none;
+}
+
+.reports-period-tabs .site-filter-tab {
+  flex: 1;
+  width: auto;
+  white-space: nowrap;
+}
+
+.reports-period-tabs .site-filter-tab:not(.active) {
+  color: #475569;
+}
+
+.reports-period-tabs .site-filter-tab:hover:not(.active) {
+  background: #e2e8f0;
+  color: var(--color-dark);
+  box-shadow: none;
+}
+
+.reports-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.reports-split .reports-table-container table {
+  min-width: 0;
+}
+
+.reports-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reports-amount-total {
+  color: var(--color-dark);
+  font-weight: 700;
+}
+
+.reports-site-link {
+  background: none;
+  color: #1d4ed8;
+  cursor: pointer;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.reports-note {
+  margin-top: 12px;
+  color: #475569;
+  font-size: 0.875rem;
+}
+
+.reports-no-rows {
+  padding: 32px 16px;
+  color: #475569;
+  text-align: center;
 }
 
 .reports-summary-panel {
@@ -6172,6 +6241,13 @@ a.dashboard-attention-row:hover {
 .budget-vs-actual-site-name {
   font-weight: 800;
   color: var(--color-dark);
+}
+
+.budget-vs-actual-site-name small {
+  display: block;
+  color: #475569;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .budget-vs-actual-figures {
