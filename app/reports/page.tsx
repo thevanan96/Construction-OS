@@ -7,12 +7,12 @@ import { useApp } from '@/lib/store';
 import { usePlan } from '@/lib/usePlan';
 import { PlanNotice } from '@/components/PlanNotice';
 import { LoadNotice } from '@/components/LoadNotice';
-import { BadgeDollarSign, CalendarDays, Clock, Download, FileText, Package, Target, Users } from 'lucide-react';
+import { BadgeDollarSign, CalendarDays, Clock, Download, FileText, Package, Printer, Target, Users } from 'lucide-react';
 import { calculateAttendanceSegmentCosts } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
 import { formatExpenseCategoryLabel, Site } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency';
-import { formatDisplayDate, getMonthRange } from '@/lib/dateUtils';
+import { formatDisplayDate, getMonthRange, getSriLankaDate } from '@/lib/dateUtils';
 
 const CLOSE_TO_BUDGET_PERCENT = 85;
 
@@ -33,8 +33,10 @@ const BUDGET_AMOUNT_CLASS = {
 };
 const BUDGET_BAR_CLASS = { danger: 'progress-fill-danger', close: 'progress-fill-close', ok: '' };
 
+const MIN_DATE = '2000-01-01';
+const MAX_DATE = '2099-12-31';
 /** While a year is being typed the browser reports years like 0002, so those count as unfinished. */
-const isFinishedDate = (value: string) => value >= '2000-01-01';
+const isFinishedDate = (value: string) => value.length === 10 && value >= MIN_DATE && value <= MAX_DATE;
 
 type Period = 'month' | 'last' | 'all' | 'custom';
 interface ReportFilters {
@@ -72,6 +74,12 @@ function rememberFilters({ site, period, from, to }: ReportFilters) {
     window.history.replaceState(null, '', query ? `/reports?${query}` : '/reports');
 }
 
+function getShareText(amount: number, total: number) {
+    if (total <= 0 || amount <= 0) return '0%';
+    const percent = (amount / total) * 100;
+    return percent < 1 ? 'Under 1%' : `${Math.round(percent)}%`;
+}
+
 /** Adds up amounts by key. */
 function sumBy<T>(items: T[], getKey: (item: T) => string, getAmount: (item: T) => number) {
     const totals = new Map<string, number>();
@@ -88,7 +96,7 @@ export default function ReportsPage() {
 }
 
 function Reports() {
-    const { employees, attendance, expenses, sites, costsStatus } = useApp();
+    const { employees, attendance, expenses, sites, costsStatus, user } = useApp();
     const { guardFeature, can } = usePlan();
     const searchParams = useSearchParams();
     const [filters, setFilters] = useState(() => readFilters(searchParams));
@@ -210,8 +218,8 @@ function Reports() {
         { value: 'last', label: 'Last month' },
         { value: 'all', label: reportSite && reportSite !== NO_SITE ? 'Whole job' : 'All time' },
     ];
+    const siteSlug = selectedSiteName.replace(/\s+/g, '-').toLowerCase();
     const getExportName = (kind: string) => {
-        const siteSlug = selectedSiteName.replace(/\s+/g, '-').toLowerCase();
         return `${kind}-report_${siteSlug}_${reportStart && reportEnd ? `${reportStart}_to_${reportEnd}` : 'all-time'}.csv`;
     };
 
@@ -244,13 +252,32 @@ function Reports() {
             expense.description,
             expense.vendor || '',
             expense.amount.toFixed(2),
+            expense.notes || '',
         ]);
-        rows.push(['', '', '', '', 'Total', reportData.totalExpenses.toFixed(2)]);
+        rows.push(['', '', '', '', 'Total', reportData.totalExpenses.toFixed(2), '']);
 
         downloadCSV(
             getExportName('expense'),
-            ['Date', 'Site', 'Category', 'Description', 'Vendor', 'Amount'],
+            ['Date', 'Site', 'Category', 'Description', 'Vendor', 'Amount', 'Notes'],
             rows
+        );
+    };
+
+    const handleExportBudgetsCSV = () => {
+        if (!guardFeature('exports')) return;
+
+        downloadCSV(
+            `budget-report_${siteSlug}_${getSriLankaDate()}.csv`,
+            ['Site', 'Site Status', 'Budget', 'Actual', 'Remaining', 'Budget Used %', 'Budget Status'],
+            budgetRows.map(row => [
+                row.site.name,
+                SITE_STATUS_NOTE[row.site.status ?? 'active'] ?? 'Active',
+                row.budget,
+                row.actual,
+                row.variance,
+                row.percentLabel,
+                row.status.label,
+            ])
         );
     };
 
@@ -276,8 +303,14 @@ function Reports() {
                     <h2 className="text-xl font-bold">Budget vs Actual</h2>
                     <p className="page-subtitle">Everything spent since the job started, whatever dates you choose above.</p>
                 </div>
-                <div className="soft-icon warning">
-                    <Target size={20} />
+                <div className="flex items-center gap-3">
+                    <button type="button" className="btn btn-outline btn-sm" onClick={handleExportBudgetsCSV} disabled={budgetRows.length === 0}>
+                        <Download size={16} />
+                        Export CSV
+                    </button>
+                    <div className="soft-icon warning">
+                        <Target size={20} />
+                    </div>
                 </div>
             </div>
 
@@ -344,9 +377,14 @@ function Reports() {
             <div className="page-header reports-header">
                 <div>
                     <div className="page-kicker">Analysis</div>
+                    <p className="reports-print-company">{user?.companyName}</p>
                     <h1 className="page-title">Reports</h1>
-                    <p className="page-subtitle">See what each site costs in labour and expenses.</p>
+                    <p className="page-subtitle reports-screen-only">See what each site costs in labour and expenses.</p>
                 </div>
+                <button type="button" className="btn btn-outline" onClick={() => window.print()} disabled={!reportData}>
+                    <Printer size={18} />
+                    Print
+                </button>
             </div>
 
             <LoadNotice
@@ -396,6 +434,8 @@ function Reports() {
                             aria-invalid={isPeriodReversed}
                             aria-describedby="report-date-error"
                             type="date"
+                            min={MIN_DATE}
+                            max={MAX_DATE}
                             className="input w-full"
                             value={reportStart}
                             onChange={(e) => updateFilters({ period: 'custom', from: e.target.value, to: reportEnd })}
@@ -408,6 +448,8 @@ function Reports() {
                             aria-invalid={isPeriodReversed}
                             aria-describedby="report-date-error"
                             type="date"
+                            min={MIN_DATE}
+                            max={MAX_DATE}
                             className="input w-full"
                             value={reportEnd}
                             onChange={(e) => updateFilters({ period: 'custom', from: reportStart, to: e.target.value })}
@@ -456,7 +498,7 @@ function Reports() {
                         {!reportSite && (
                             <div className="panel reports-breakdown-panel">
                                 <h2 className="text-xl font-bold">Cost by Site</h2>
-                                <p className="page-subtitle mb-4">Choose a site name to see only that site.</p>
+                                <p className="page-subtitle reports-screen-only mb-4">Choose a site name to see only that site.</p>
                                 <div className="table-container reports-table-container">
                                     <table>
                                         <thead>
@@ -513,8 +555,8 @@ function Reports() {
                                     <tbody>
                                         {reportData.typeRows.map((row, index) => (
                                             <tr key={index === 0 ? 'labour-cost' : `expense-${row.name}`} className="reports-table-row">
-                                                <td data-label="Type">{row.name}</td>
-                                                <td data-label="Share" className="reports-amount">{reportData.total > 0 ? Math.round((row.amount / reportData.total) * 100) : 0}%</td>
+                                                <td data-label="Type" className="reports-name">{row.name}</td>
+                                                <td data-label="Share" className="reports-amount">{getShareText(row.amount, reportData.total)}</td>
                                                 <td data-label="Amount" className="reports-amount reports-amount-total">{formatCurrency(row.amount)}</td>
                                             </tr>
                                         ))}
@@ -534,7 +576,7 @@ function Reports() {
                                 <p className="page-subtitle">Highest cost first.</p>
                             </div>
                             <div className="flex items-center gap-3">
-                                <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCSV}>
+                                <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCSV} disabled={reportData.rows.length === 0}>
                                     <Download size={16} />
                                     Export CSV
                                 </button>
@@ -544,7 +586,7 @@ function Reports() {
                             </div>
                         </div>
 
-                        <div className="table-container reports-table-container">
+                        <div className="table-container reports-table-container reports-table-narrow">
                             <table>
                                 <thead>
                                     <tr>
@@ -557,9 +599,9 @@ function Reports() {
                                     {reportData.rows
                                         .map(item => (
                                             <tr key={item.id} className="reports-table-row">
-                                                <td data-label="Employee" className="font-medium text-gray-900">{item.name}</td>
-                                                <td data-label="Total Hours" className="text-right text-gray-600">{item.hours.toFixed(1)}</td>
-                                                <td data-label="Labour Cost" className="text-right font-mono font-bold text-blue-700">{formatCurrency(item.cost)}</td>
+                                                <td data-label="Employee" className="reports-name">{item.name}</td>
+                                                <td data-label="Total Hours" className="reports-amount">{item.hours.toFixed(1)}</td>
+                                                <td data-label="Labour Cost" className="reports-amount reports-amount-total">{formatCurrency(item.cost)}</td>
                                             </tr>
                                         ))}
                                     {reportData.rows.length === 0 && (
@@ -603,11 +645,11 @@ function Reports() {
                                 <tbody>
                                     {reportData.expenseRows.map(expense => (
                                         <tr key={expense.id} className="reports-table-row">
-                                            <td className="font-mono text-sm">{expense.date.split('T')[0]}</td>
-                                            {!reportSite && <td className="text-sm">{siteNames.get(expense.siteId) ?? 'No site'}</td>}
-                                            <td className="text-sm">{formatExpenseCategoryLabel(expense.category)}</td>
-                                            <td className="text-sm text-gray-600">{expense.description}</td>
-                                            <td className="text-right font-mono font-bold text-blue-700">{formatCurrency(expense.amount)}</td>
+                                            <td data-label="Date" className="reports-date">{formatDisplayDate(expense.date.split('T')[0])}</td>
+                                            {!reportSite && <td data-label="Site" className="reports-name">{siteNames.get(expense.siteId) ?? 'No site'}</td>}
+                                            <td data-label="Category" className="reports-category">{formatExpenseCategoryLabel(expense.category)}</td>
+                                            <td data-label="Description" className="reports-name">{expense.description}</td>
+                                            <td data-label="Amount" className="reports-amount reports-amount-total">{formatCurrency(expense.amount)}</td>
                                         </tr>
                                     ))}
                                     {reportData.expenseRows.length === 0 && (
@@ -624,8 +666,12 @@ function Reports() {
                 {!isPeriodReversed && <div className="empty-state mb-8">
                     <div>
                         <CalendarDays size={44} className="mx-auto" />
-                        <h3>Select a date range</h3>
-                        <p>Choose a period, or a start and end date, to see the report.</p>
+                        <h3>{reportStart && reportEnd ? 'Check the year' : 'Select a date range'}</h3>
+                        <p>
+                            {reportStart && reportEnd
+                                ? 'Use dates between 2000 and 2099 to see the report.'
+                                : 'Choose a period, or a start and end date, to see the report.'}
+                        </p>
                     </div>
                 </div>}
                 {reportSite !== NO_SITE && budgetPanel}

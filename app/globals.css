@@ -5623,7 +5623,8 @@ a.dashboard-attention-row:hover {
   align-items: start;
 }
 
-.reports-split .reports-table-container table {
+.reports-split .reports-table-container table,
+.reports-page .reports-table-narrow table {
   min-width: 0;
 }
 
@@ -5663,7 +5664,7 @@ a.dashboard-attention-row:hover {
 
 .reports-summary-panel {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.86fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 18px;
   align-items: center;
   border: 1px solid rgba(15, 23, 42, 0.14);
@@ -5690,10 +5691,12 @@ a.dashboard-attention-row:hover {
   font-size: clamp(2.2rem, 5vw, 3.8rem);
   font-weight: 900;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .reports-summary-panel > div:first-child > span {
   display: block;
+  overflow-wrap: anywhere;
   margin-top: 10px;
   color: rgba(255, 255, 255, 0.7);
   font-size: 0.9rem;
@@ -5701,7 +5704,7 @@ a.dashboard-attention-row:hover {
 
 .reports-summary-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(max-content, 1fr));
   gap: 8px;
 }
 
@@ -5719,16 +5722,52 @@ a.dashboard-attention-row:hover {
 }
 
 .reports-summary-grid span {
-  color: rgba(255, 255, 255, 0.64);
-  font-size: 0.72rem;
-  font-weight: 800;
-  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.8125rem;
+  font-weight: 700;
 }
 
 .reports-summary-grid strong {
   color: #fff;
   font-size: 1rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 1200px) {
+  .reports-summary-grid {
+    grid-template-columns: repeat(2, minmax(max-content, 1fr));
+  }
+}
+
+.reports-page .label,
+.reports-page th {
+  color: #475569;
+  font-size: 0.8125rem;
+}
+
+.reports-page .page-subtitle {
+  color: #475569;
+}
+
+.reports-name {
   overflow-wrap: anywhere;
+}
+
+.reports-category {
+  overflow-wrap: break-word;
+}
+
+.reports-date {
+  white-space: nowrap;
+}
+
+/* Keeps each name close to its amount on a wide screen. */
+.reports-table-narrow {
+  max-width: 760px;
+}
+
+.reports-print-company {
+  display: none;
 }
 
 .reports-breakdown-panel {
@@ -5746,7 +5785,7 @@ a.dashboard-attention-row:hover {
   }
 }
 
-@media (max-width: 700px) {
+@media screen and (max-width: 700px) {
   .reports-table-container {
     overflow: visible;
     border: 0;
@@ -6021,6 +6060,7 @@ a.dashboard-attention-row:hover {
 
 @media print {
   .navbar,
+  .bottom-tabbar-wrap,
   .no-print {
     display: none !important;
   }
@@ -6239,8 +6279,24 @@ a.dashboard-attention-row:hover {
 }
 
 .budget-vs-actual-site-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 800;
   color: var(--color-dark);
+}
+
+.budget-vs-actual-card .status-badge {
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.budget-vs-actual-card .status-badge-success {
+  color: #047857;
+}
+
+.budget-vs-actual-card .status-badge-danger {
+  color: #b91c1c;
 }
 
 .budget-vs-actual-site-name small {
@@ -6252,27 +6308,25 @@ a.dashboard-attention-row:hover {
 
 .budget-vs-actual-figures {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .budget-vs-actual-figures > div {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .budget-vs-actual-figures span {
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  color: #475569;
 }
 
 .budget-vs-actual-figures strong {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.92rem;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .progress-fill-danger {
@@ -6302,8 +6356,92 @@ a.dashboard-attention-row:hover {
 }
 
 .budget-vs-actual-percent {
-  font-size: 0.76rem;
-  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  color: #475569;
+}
+
+@media print {
+  .reports-page .btn,
+  .reports-page .page-kicker,
+  .reports-page .soft-icon,
+  .reports-filter-panel,
+  .reports-screen-only {
+    display: none !important;
+  }
+
+  .reports-print-company {
+    display: block;
+    font-weight: 700;
+  }
+
+  /* Browsers leave out dark backgrounds, so the white total would be invisible. */
+  .reports-summary-panel,
+  .reports-summary-grid div {
+    border-color: #cbd5e1;
+    background: #fff;
+    box-shadow: none;
+  }
+
+  .reports-summary-panel,
+  .reports-summary-panel p,
+  .reports-summary-panel > div:first-child > span,
+  .reports-summary-grid span,
+  .reports-summary-grid strong {
+    color: #0f172a;
+  }
+
+  .reports-summary-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .reports-summary-panel > div:first-child > strong {
+    font-size: 2rem;
+  }
+
+  .reports-summary-grid {
+    grid-template-columns: repeat(4, minmax(max-content, 1fr));
+  }
+
+  .reports-page .panel {
+    border: 0;
+    padding: 0;
+    overflow: visible;
+    box-shadow: none;
+  }
+
+  .reports-page .table-container {
+    max-width: none;
+    overflow: visible;
+    box-shadow: none;
+  }
+
+  .reports-page .table-container table {
+    min-width: 0;
+  }
+
+  .reports-page tr,
+  .reports-summary-panel,
+  .reports-breakdown-panel:has(.budget-vs-actual-grid),
+  .budget-vs-actual-card {
+    break-inside: avoid;
+  }
+
+  .reports-page h2,
+  .reports-page .section-header {
+    break-after: avoid;
+  }
+
+  .reports-site-link {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .reports-page .progress-track,
+  .reports-page .progress-fill,
+  .reports-page .status-badge {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }
 
 /* Salary details modal: wider and easier to read */
