@@ -1,51 +1,89 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useApp } from '@/lib/store';
 import { usePlan } from '@/lib/usePlan';
 import { PlanNotice } from '@/components/PlanNotice';
+import { LoadNotice } from '@/components/LoadNotice';
 import { BadgeDollarSign, CalendarDays, Clock, Download, Filter, FileText, Package, Target, Users } from 'lucide-react';
 import { calculateAttendanceSegmentCosts } from '@/lib/salary';
 import { downloadCSV } from '@/lib/exportUtils';
 import { formatExpenseCategoryLabel, Site } from '@/lib/types';
 import { formatCurrency } from '@/lib/currency';
 
+const CLOSE_TO_BUDGET_PERCENT = 85;
+
+/** Works on whole rupees, so the label always agrees with the amounts on the card. */
+function getBudgetStatus(budget: number, actual: number) {
+    if (actual > budget) return { label: 'Over Budget', badge: 'status-badge-danger', tone: 'danger' } as const;
+    if (actual === budget) return { label: 'Budget Used Up', badge: 'budget-badge-close', tone: 'close' } as const;
+    if ((actual / budget) * 100 >= CLOSE_TO_BUDGET_PERCENT) {
+        return { label: 'Close to Budget', badge: 'budget-badge-close', tone: 'close' } as const;
+    }
+    return { label: 'On Track', badge: 'status-badge-success', tone: 'ok' } as const;
+}
+
+const BUDGET_AMOUNT_CLASS = {
+    danger: 'budget-amount-over',
+    close: 'budget-amount-close',
+    ok: 'budget-amount-ok',
+};
+const BUDGET_BAR_CLASS = { danger: 'progress-fill-danger', close: 'progress-fill-close', ok: '' };
+
+/** While a year is being typed the browser reports years like 0002, so those count as unfinished. */
+const isFinishedDate = (value: string) => value >= '2000-01-01';
+
 export default function ReportsPage() {
-    const { employees, attendance, expenses, sites } = useApp();
+    const { employees, attendance, expenses, sites, costsStatus } = useApp();
     const { guardFeature, can } = usePlan();
     const [reportSite, setReportSite] = useState('');
     const [reportStart, setReportStart] = useState('');
     const [reportEnd, setReportEnd] = useState('');
 
-    const calculateSiteActual = (siteId: string) => {
-        let labor = 0;
-        employees.forEach(emp => {
-            const records = attendance.filter(record => record.employeeId === emp.id && record.site === siteId);
-            labor += calculateAttendanceSegmentCosts(emp, records).reduce((sum, { cost }) => sum + cost, 0);
-        });
-        const expenseTotal = expenses
-            .filter(e => e.siteId === siteId)
-            .reduce((sum, e) => sum + e.amount, 0);
+    const hasCosts = costsStatus === 'ready' || costsStatus === 'stale';
+    const hasPeriod = isFinishedDate(reportStart) && isFinishedDate(reportEnd);
+    const isPeriodReversed = hasPeriod && reportStart > reportEnd;
 
-        return { labor, expenses: expenseTotal, total: labor + expenseTotal };
+    const calculateSiteActuals = () => {
+        const totals = new Map<string, number>();
+        const add = (siteId: string | undefined, amount: number) => {
+            if (siteId) totals.set(siteId, (totals.get(siteId) ?? 0) + amount);
+        };
+
+        // Cost each worker's whole day first, then share it between sites. Costing one site's
+        // hours alone would treat part of a split day as a full day of its own.
+        employees.forEach(emp => {
+            const records = attendance.filter(record => record.employeeId === emp.id);
+            calculateAttendanceSegmentCosts(emp, records).forEach(({ record, cost }) => add(record.site, cost));
+        });
+        expenses.forEach(expense => add(expense.siteId, expense.amount));
+
+        return totals;
     };
 
     const budgetedSites = sites.filter((s): s is Site & { budget: number } => s.budget !== undefined && s.budget > 0);
+    const siteActuals = hasCosts && budgetedSites.length > 0 ? calculateSiteActuals() : new Map<string, number>();
     const budgetRows = budgetedSites
         .map(site => {
-            const actual = calculateSiteActual(site.id).total;
+            const budget = Math.round(site.budget);
+            const actual = Math.round(siteActuals.get(site.id) ?? 0);
+            const percentUsed = budget > 0 ? (actual / budget) * 100 : 0;
             return {
                 site,
-                budget: site.budget,
+                budget,
                 actual,
-                variance: site.budget - actual,
-                percentUsed: site.budget > 0 ? (actual / site.budget) * 100 : 0
+                variance: budget - actual,
+                percentUsed,
+                // Never round to 100% while money is left, or down to 100% once it is overspent.
+                percentLabel: actual > budget ? Math.ceil(percentUsed) : Math.floor(percentUsed),
+                status: getBudgetStatus(budget, actual)
             };
         })
         .filter(row => !reportSite || row.site.id === reportSite);
 
     const calculateReport = () => {
-        if (!reportStart || !reportEnd) return null;
+        if (!hasCosts || !hasPeriod || isPeriodReversed) return null;
 
         let totalCost = 0;
         const employeeCosts: Record<string, { name: string, hours: number, cost: number }> = {};
@@ -151,6 +189,13 @@ export default function ReportsPage() {
                 </div>
             </div>
 
+            <LoadNotice
+                status={costsStatus}
+                loading="Loading your costs…"
+                failed="Your costs couldn't load, so no totals are shown. Your records are still saved. Check your internet connection, then press Retry."
+                stale="Couldn't refresh. These figures are from the last time your costs loaded, so newer records may be missing."
+            />
+
             <div className="panel reports-filter-panel mb-8">
                 <div className="section-header mb-4">
                     <div>
@@ -164,8 +209,9 @@ export default function ReportsPage() {
 
                 <div className="reports-filter-grid">
                     <div>
-                        <label className="label">Site</label>
+                        <label className="label" htmlFor="report-site">Site</label>
                         <select
+                            id="report-site"
                             className="input w-full"
                             value={reportSite}
                             onChange={(e) => setReportSite(e.target.value)}
@@ -177,8 +223,11 @@ export default function ReportsPage() {
                         </select>
                     </div>
                     <div>
-                        <label className="label">Start Date</label>
+                        <label className="label" htmlFor="report-start">Start Date</label>
                         <input
+                            id="report-start"
+                            aria-invalid={isPeriodReversed}
+                            aria-describedby="report-date-error"
                             type="date"
                             className="input w-full"
                             value={reportStart}
@@ -186,8 +235,11 @@ export default function ReportsPage() {
                         />
                     </div>
                     <div>
-                        <label className="label">End Date</label>
+                        <label className="label" htmlFor="report-end">End Date</label>
                         <input
+                            id="report-end"
+                            aria-invalid={isPeriodReversed}
+                            aria-describedby="report-date-error"
                             type="date"
                             className="input w-full"
                             value={reportEnd}
@@ -195,8 +247,12 @@ export default function ReportsPage() {
                         />
                     </div>
                 </div>
+                <p id="report-date-error" className="site-field-error" role="alert">
+                    {isPeriodReversed ? 'The start date is after the end date. Change one of them to see the report.' : ''}
+                </p>
             </div>
 
+            {hasCosts && (<>
             <div className="panel reports-breakdown-panel mb-8">
                 <div className="section-header mb-4">
                     <div>
@@ -212,21 +268,24 @@ export default function ReportsPage() {
                     <div className="empty-state">
                         <div>
                             <Target size={44} className="mx-auto" />
-                            <h3>No site budgets set</h3>
-                            <p>Add a budget to a site from the Sites page to track spend against it here.</p>
+                            <h3>{reportSite ? `${selectedSiteName} has no budget` : 'No site budgets set'}</h3>
+                            <p>
+                                {reportSite
+                                    ? 'Add a budget to this site to compare it with what you have spent.'
+                                    : 'Add a budget to a site to compare it with what you have spent.'}
+                            </p>
+                            <Link href="/sites" className="btn btn-outline btn-sm mt-4">Go to Sites</Link>
                         </div>
                     </div>
                 ) : (
                     <div className="budget-vs-actual-grid">
                         {budgetRows.map(row => {
-                            const isOverBudget = row.variance < 0;
+                            const { label, badge, tone } = row.status;
                             return (
                                 <div key={row.site.id} className="budget-vs-actual-card">
                                     <div className="budget-vs-actual-header">
                                         <span className="budget-vs-actual-site-name">{row.site.name}</span>
-                                        <span className={`status-badge ${isOverBudget ? 'status-badge-danger' : 'status-badge-success'}`}>
-                                            {isOverBudget ? 'Over Budget' : 'On Track'}
-                                        </span>
+                                        <span className={`status-badge ${badge}`}>{label}</span>
                                     </div>
                                     <div className="budget-vs-actual-figures">
                                         <div>
@@ -238,19 +297,19 @@ export default function ReportsPage() {
                                             <strong>{formatCurrency(row.actual)}</strong>
                                         </div>
                                         <div>
-                                            <span>{isOverBudget ? 'Over by' : 'Remaining'}</span>
-                                            <strong className={isOverBudget ? 'text-[var(--color-danger)]' : 'text-[var(--color-success)]'}>
+                                            <span>{tone === 'danger' ? 'Over by' : 'Remaining'}</span>
+                                            <strong className={BUDGET_AMOUNT_CLASS[tone]}>
                                                 {formatCurrency(Math.abs(row.variance))}
                                             </strong>
                                         </div>
                                     </div>
                                     <div className="progress-track">
                                         <div
-                                            className={`progress-fill ${isOverBudget ? 'progress-fill-danger' : ''}`}
+                                            className={`progress-fill ${BUDGET_BAR_CLASS[tone]}`}
                                             style={{ width: `${Math.min(row.percentUsed, 100)}%` }}
                                         />
                                     </div>
-                                    <span className="budget-vs-actual-percent">{row.percentUsed.toFixed(0)}% of budget used</span>
+                                    <span className="budget-vs-actual-percent">{row.percentLabel}% of budget used</span>
                                 </div>
                             );
                         })}
@@ -381,7 +440,7 @@ export default function ReportsPage() {
                         </div>
                     </div>
                 </div>
-            ) : (
+            ) : !isPeriodReversed && (
                 <div className="empty-state">
                     <div>
                         <CalendarDays size={44} className="mx-auto" />
@@ -390,6 +449,7 @@ export default function ReportsPage() {
                     </div>
                 </div>
             )}
+            </>)}
         </div>
     );
 }

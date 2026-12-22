@@ -73,6 +73,8 @@ interface AppContextType {
     balancesLoadedAt: Date | null;
     sitesStatus: LoadStatus;
     attendanceStatus: LoadStatus;
+    /** Whether cost totals can be trusted. They need workers, sites, attendance and expenses together. */
+    costsStatus: LoadStatus;
     /** Re-fetch all business data; resolves true when every table loaded. */
     reloadData: () => Promise<boolean>;
     /** The company's plan as the database enforces it. */
@@ -368,6 +370,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [balancesLoadFailed, setBalancesLoadFailed] = useState(false);
     const [sitesLoad, setSitesLoad] = useState(NOT_LOADED);
     const [attendanceLoad, setAttendanceLoad] = useState(NOT_LOADED);
+    const [costsLoad, setCostsLoad] = useState(NOT_LOADED);
     const balancesStatus: BalancesStatus = balancesLoadedAt
         ? (balancesLoadFailed ? 'stale' : 'ready')
         : (balancesLoadFailed ? 'failed' : 'loading');
@@ -461,6 +464,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setBalancesLoadFailed(true);
             setSitesLoad(prev => ({ ...prev, failed: true }));
             setAttendanceLoad(prev => ({ ...prev, failed: true }));
+            setCostsLoad(prev => ({ ...prev, failed: true }));
             return false;
         }
 
@@ -504,6 +508,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         setSitesLoad(prev => ({ loaded: prev.loaded || Boolean(siteData), failed: !siteData }));
         setAttendanceLoad(prev => ({ loaded: prev.loaded || Boolean(attData), failed: !attData }));
+
+        const costsLoaded = Boolean(empData && siteData && attData && expData);
+        setCostsLoad(prev => ({ loaded: prev.loaded || costsLoaded, failed: !costsLoaded }));
 
         const balancesLoaded = Boolean(empData && attData && payData);
         setBalancesLoadFailed(!balancesLoaded);
@@ -569,6 +576,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setBalancesLoadFailed(false);
                 setSitesLoad(NOT_LOADED);
                 setAttendanceLoad(NOT_LOADED);
+                setCostsLoad(NOT_LOADED);
             }
             setIsLoading(false);
         };
@@ -1620,7 +1628,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
             waitingPaymentIds, refusedPayments, retryRefusedPayment, removeRefusedPayment,
             dataLoadedAt, dataLoadFailed, balancesStatus, balancesLoadedAt, reloadData,
-            sitesStatus: getLoadStatus(sitesLoad), attendanceStatus: getLoadStatus(attendanceLoad),
+            sitesStatus: getLoadStatus(sitesLoad), attendanceStatus: getLoadStatus(attendanceLoad), costsStatus: getLoadStatus(costsLoad),
             entitlements, refreshEntitlements,
             addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, addPayments, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,

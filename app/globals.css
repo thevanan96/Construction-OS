@@ -6203,6 +6203,28 @@ a.dashboard-attention-row:hover {
   background: var(--color-danger);
 }
 
+.progress-fill-close {
+  background: #b45309;
+}
+
+.budget-amount-over {
+  color: #b91c1c;
+}
+
+.budget-amount-ok {
+  color: #047857;
+}
+
+.budget-amount-close {
+  color: #92400e;
+}
+
+.budget-badge-close {
+  border-color: #fcd34d;
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .budget-vs-actual-percent {
   font-size: 0.76rem;
   color: var(--color-text-muted);
