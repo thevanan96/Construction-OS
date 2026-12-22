@@ -10,7 +10,8 @@ import { formatCurrency } from '@/lib/currency';
 import { getSriLankaDate } from '@/lib/dateUtils';
 import { confirmDialog, toast } from '@/lib/feedback';
 import { usePlan } from '@/lib/usePlan';
-import { Modal } from '@/components/Modal';
+import { LoadNotice } from '@/components/LoadNotice';
+import { SiteModal } from '@/components/SiteModal';
 
 type SiteStatus = NonNullable<Site['status']>;
 type SiteFilter = SiteStatus | 'all';
@@ -36,17 +37,16 @@ const STATUS_META: Record<SiteStatus, { label: string; badgeClass: string; cardC
 const getSiteStatus = (site: Site): SiteStatus => site.status || 'active';
 
 export default function SitesPage() {
-    const { sites, attendance, addSite, updateSite } = useApp();
+    const { sites, attendance, updateSite, sitesStatus, attendanceStatus } = useApp();
     const { guardNewSite } = usePlan();
     const [isAdding, setIsAdding] = useState(false);
     const [editingSite, setEditingSite] = useState<Site | null>(null);
     const [selectedFilter, setSelectedFilter] = useState<SiteFilter>('active');
-    const [formData, setFormData] = useState({
-        name: '',
-        location: '',
-        budget: '',
-    });
+    // Sites whose new status is being saved.
+    const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
 
+    const hasSites = sitesStatus === 'ready' || sitesStatus === 'stale';
+    const hasAttendance = attendanceStatus === 'ready' || attendanceStatus === 'stale';
     const activeCount = sites.filter(site => getSiteStatus(site) === 'active').length;
     const onHoldCount = sites.filter(site => getSiteStatus(site) === 'on-hold').length;
     const completedCount = sites.filter(site => getSiteStatus(site) === 'completed').length;
@@ -60,42 +60,10 @@ export default function SitesPage() {
     const closeSiteModal = () => {
         setIsAdding(false);
         setEditingSite(null);
-        setFormData({ name: '', location: '', budget: '' });
-    };
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        const budget = formData.budget.trim() ? Number(formData.budget) : undefined;
-        const siteName = formData.name.trim();
-        const editing = editingSite;
-        closeSiteModal();
-
-        if (editing) {
-            const saved = await updateSite(editing.id, {
-                name: formData.name,
-                location: formData.location,
-                budget
-            });
-            if (saved) toast.success('Site updated', { description: siteName });
-        } else {
-            const saved = await addSite({
-                name: formData.name,
-                location: formData.location,
-                status: 'active',
-                budget
-            });
-            if (saved) toast.success('Site added', { description: siteName });
-        }
     };
 
     const handleEdit = (site: Site) => {
         setEditingSite(site);
-        setFormData({
-            name: site.name,
-            location: site.location,
-            budget: site.budget !== undefined ? site.budget.toString() : ''
-        });
         setIsAdding(true);
     };
 
@@ -120,10 +88,15 @@ export default function SitesPage() {
 
         if (!(await confirmDialog(dialog))) return;
 
-        const saved = await updateSite(site.id, { status });
-        if (saved) {
+        setSavingIds(prev => new Set(prev).add(site.id));
+        const result = await updateSite(site.id, { status });
+        setSavingIds(prev => new Set([...prev].filter(id => id !== site.id)));
+
+        if (result.saved) {
             const statusText = status === 'on-hold' ? 'on hold' : status;
             toast.success(`${site.name} is now ${statusText}`);
+        } else if (result.reason) {
+            toast.error(`${site.name} was not changed`, { description: result.reason });
         }
     };
 
@@ -139,21 +112,37 @@ export default function SitesPage() {
                     onClick={() => {
                         if (!guardNewSite()) return;
                         setEditingSite(null);
-                        setFormData({ name: '', location: '', budget: '' });
                         setIsAdding(true);
                     }}
                     className="btn btn-primary"
+                    disabled={!hasSites}
                 >
                     <Plus size={18} />
                     Add Site
                 </button>
             </div>
 
+            <LoadNotice
+                status={sitesStatus}
+                loading="Loading your sites…"
+                failed="Your sites couldn't load. They are still saved, so don't add them again. Check your internet connection, then press Retry."
+                stale="Couldn't refresh. You're seeing the sites loaded earlier, plus your own changes since then."
+            />
+            {hasSites && sites.length > 0 && !(sitesStatus === 'stale' && attendanceStatus === 'stale') && (
+                <LoadNotice
+                    status={attendanceStatus}
+                    loading="Loading today's attendance…"
+                    failed="Attendance couldn't load, so today's workers and hours are not shown."
+                    stale="Couldn't refresh attendance. Today's workers and hours may be out of date."
+                />
+            )}
+
+            {hasSites && (<>
             <div className="site-summary">
                 <SummaryChip label="Active" value={activeCount} tone="active" />
                 <SummaryChip label="On Hold" value={onHoldCount} tone="hold" />
                 <SummaryChip label="Completed" value={completedCount} tone="completed" />
-                <SummaryChip label="Today Hours" value={Number(todaySiteHours.toFixed(1))} tone="hours" />
+                <SummaryChip label="Today Hours" value={hasAttendance ? Number(todaySiteHours.toFixed(1)) : '—'} tone="hours" />
                 <SummaryChip label="Total" value={sites.length} tone="total" />
             </div>
 
@@ -196,67 +185,6 @@ export default function SitesPage() {
                 </button>
             </div>
 
-            {isAdding && (
-                <Modal onClose={closeSiteModal} className="max-w-md">
-                    <div className="modal-header">
-                        <div>
-                            <h2 className="modal-title">{editingSite ? 'Edit Site' : 'Add New Site'}</h2>
-                            <p className="modal-subtitle">Site names appear in attendance and reports.</p>
-                        </div>
-                    </div>
-                    <form onSubmit={handleSubmit}>
-                        <div className="form-field">
-                            <label className="label">Site Name</label>
-                            <input
-                                required
-                                type="text"
-                                className="input"
-                                value={formData.name}
-                                onChange={e => setFormData({ ...formData, name: e.target.value })}
-                                placeholder="e.g. Downtown Plaza"
-                            />
-                        </div>
-                        <div className="form-field">
-                            <label className="label">Location / Address</label>
-                            <input
-                                required
-                                type="text"
-                                className="input"
-                                value={formData.location}
-                                onChange={e => setFormData({ ...formData, location: e.target.value })}
-                                placeholder="e.g. 123 Main St"
-                            />
-                        </div>
-                        <div className="form-field">
-                            <label className="label">Budget (Optional)</label>
-                            <input
-                                type="number"
-                                className="input"
-                                value={formData.budget}
-                                onChange={e => setFormData({ ...formData, budget: e.target.value })}
-                                placeholder="e.g. 500000"
-                                min="0"
-                            />
-                        </div>
-                        <div className="flex justify-end gap-2 mt-6">
-                            <button
-                                type="button"
-                                onClick={closeSiteModal}
-                                className="btn btn-outline"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="submit"
-                                className="btn btn-primary"
-                            >
-                                {editingSite ? 'Save Changes' : 'Save Site'}
-                            </button>
-                        </div>
-                    </form>
-                </Modal>
-            )}
-
             <div className="dashboard-grid sites-grid">
                 {sites.length === 0 ? (
                     <div className="empty-state col-span-full">
@@ -278,6 +206,7 @@ export default function SitesPage() {
                     visibleSites.map(site => {
                         const status = getSiteStatus(site);
                         const meta = STATUS_META[status];
+                        const isSaving = savingIds.has(site.id);
                         const siteRecords = todaysAttendance.filter(record => record.site === site.id);
                         const siteWorkers = new Set(siteRecords.map(record => record.employeeId)).size;
                         const siteHours = siteRecords.reduce((sum, record) => sum + getAttendanceHours(record), 0);
@@ -294,10 +223,10 @@ export default function SitesPage() {
                                         <MapPin size={14} />
                                         <span>{site.location}</span>
                                     </div>
-                                    {site.budget !== undefined && (
+                                    {Boolean(site.budget) && (
                                         <div className="flex items-center gap-1 text-sm text-[var(--color-text-muted)] mt-1">
                                             <Wallet size={14} />
-                                            <span>Budget: {formatCurrency(site.budget)}</span>
+                                            <span>Budget: {formatCurrency(site.budget!)}</span>
                                         </div>
                                     )}
                                 </div>
@@ -305,6 +234,7 @@ export default function SitesPage() {
                                     <button
                                         onClick={() => handleEdit(site)}
                                         className="btn btn-info btn-icon"
+                                        disabled={isSaving}
                                         title="Edit"
                                         type="button"
                                     >
@@ -317,24 +247,24 @@ export default function SitesPage() {
                                 <div className="site-operational-tile">
                                     <Users size={15} />
                                     <span>Workers</span>
-                                    <strong>{siteWorkers}</strong>
+                                    <strong>{hasAttendance ? siteWorkers : '—'}</strong>
                                 </div>
                                 <div className="site-operational-tile">
                                     <Clock size={15} />
                                     <span>Hours</span>
-                                    <strong>{siteHours.toFixed(1)}</strong>
+                                    <strong>{hasAttendance ? siteHours.toFixed(1) : '—'}</strong>
                                 </div>
                             </div>
 
                             <div className="site-status-row">
                                 <span className={`badge ${meta.badgeClass}`}>
-                                    {meta.label}
+                                    {isSaving ? 'Saving…' : meta.label}
                                 </span>
                             </div>
 
                             <div className="site-card-actions">
                                 {status === 'active' && (
-                                    <Link href="/attendance" className="btn btn-primary btn-sm">
+                                    <Link href={`/attendance?site=${site.id}`} className="btn btn-primary btn-sm">
                                         <CalendarCheck size={15} />
                                         Mark Attendance
                                     </Link>
@@ -344,6 +274,7 @@ export default function SitesPage() {
                                         <button
                                             type="button"
                                             className="btn btn-outline btn-sm"
+                                            disabled={isSaving}
                                             onClick={() => updateSiteStatus(site, 'on-hold')}
                                         >
                                             <PauseCircle size={15} />
@@ -352,6 +283,7 @@ export default function SitesPage() {
                                         <button
                                             type="button"
                                             className="btn btn-outline btn-sm"
+                                            disabled={isSaving}
                                             onClick={() => updateSiteStatus(site, 'completed')}
                                         >
                                             <CheckCircle2 size={15} />
@@ -364,6 +296,7 @@ export default function SitesPage() {
                                         <button
                                             type="button"
                                             className="btn btn-outline btn-sm"
+                                            disabled={isSaving}
                                             onClick={() => updateSiteStatus(site, 'active')}
                                         >
                                             <PlayCircle size={15} />
@@ -372,6 +305,7 @@ export default function SitesPage() {
                                         <button
                                             type="button"
                                             className="btn btn-outline btn-sm"
+                                            disabled={isSaving}
                                             onClick={() => updateSiteStatus(site, 'completed')}
                                         >
                                             <CheckCircle2 size={15} />
@@ -383,6 +317,7 @@ export default function SitesPage() {
                                     <button
                                         type="button"
                                         className="btn btn-outline btn-sm"
+                                        disabled={isSaving}
                                         onClick={() => updateSiteStatus(site, 'active')}
                                     >
                                         <RotateCcw size={15} />
@@ -395,11 +330,14 @@ export default function SitesPage() {
                     })
                 )}
             </div>
+            </>)}
+
+            {isAdding && <SiteModal key={editingSite?.id ?? 'new'} site={editingSite ?? undefined} onClose={closeSiteModal} />}
         </div>
     );
 }
 
-function SummaryChip({ label, value, tone }: { label: string; value: number; tone: 'active' | 'hold' | 'completed' | 'hours' | 'total' }) {
+function SummaryChip({ label, value, tone }: { label: string; value: number | string; tone: 'active' | 'hold' | 'completed' | 'hours' | 'total' }) {
     return (
         <div className={`site-summary-chip site-summary-${tone}`}>
             <span>{label}</span>

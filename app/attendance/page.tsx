@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import type { FocusEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { DayPicker } from '@/components/DayPicker';
 import { useApp } from '@/lib/store';
 import type { SaveResult } from '@/lib/store';
-import { Check, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, MapPin, Plus, Search, Trash2, X } from 'lucide-react';
 import { Attendance, AttendanceStatus, Employee, Site } from '@/lib/types';
 import { formatDisplayDate, getSriLankaDate } from '@/lib/dateUtils';
 import { confirmDialog, toast } from '@/lib/feedback';
@@ -70,6 +71,16 @@ const isShortDay = (records: Attendance[]) =>
     getDayStatus(records) === 'half-day' && sumHours(records) !== HALF_DAY_HOURS;
 
 export default function AttendancePage() {
+    return (
+        <Suspense>
+            <AttendanceContent />
+        </Suspense>
+    );
+}
+
+function AttendanceContent() {
+    const router = useRouter();
+    const siteParam = useSearchParams().get('site');
     const { employees, attendance, payments, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, deletePayment, sites } = useApp();
     const [today, setToday] = useState(getSriLankaDate());
     const [selectedDate, setSelectedDate] = useState(today);
@@ -107,6 +118,8 @@ export default function AttendancePage() {
 
     const activeEmployees = employees.filter(emp => emp.active).sort((a, b) => a.name.localeCompare(b.name));
     const activeSites = sites.filter(site => (site.status || 'active') === 'active');
+    // Opened from a site's Mark Attendance button: workers not marked yet start with that site.
+    const markingSite = activeSites.find(site => site.id === siteParam);
     const siteNames = new Map(sites.map(site => [site.id, site.name]));
 
     // One pass over the whole history, so long histories stay fast.
@@ -163,6 +176,8 @@ export default function AttendancePage() {
 
         const pending = employeeSites[getPendingKey(employeeId)];
         if (pending !== undefined) return pending;
+
+        if (markingSite) return markingSite.id;
 
         const lastWorkedSite = lastWorked.get(employeeId)?.site;
         if (lastWorkedSite) return lastWorkedSite;
@@ -383,12 +398,15 @@ export default function AttendancePage() {
         if (remaining.length === 0) return;
 
         const withoutSite = remaining.filter(employee => needsSiteChoice(employee.id)).length;
+        const atMarkingSite = markingSite ? remaining.filter(employee => getSelectedSite(employee.id) === markingSite.id).length : 0;
         const people = remaining.length === 1 ? '1 worker' : `${remaining.length} workers`;
         const confirmed = await confirmDialog({
             title: `Mark ${people} present?`,
             message: [
                 `This sets a full day (08:00–18:30) on ${formatDisplayDate(selectedDate)} for everyone not marked yet${isScoped ? ' in your current search or site' : ''}.`,
                 markedCount > 0 ? `The ${markedCount} already marked will not change.` : '',
+                markingSite && atMarkingSite === remaining.length ? `${remaining.length === 1 ? 'This worker' : 'All of them'} will be saved at ${markingSite.name}.` : '',
+                markingSite && atMarkingSite < remaining.length ? `${atMarkingSite} will be saved at ${markingSite.name}. The other ${remaining.length - atMarkingSite} will be saved at the site shown in their row.` : '',
                 withoutSite > 0 ? `${withoutSite} of them ${withoutSite === 1 ? 'has' : 'have'} no site chosen yet.` : '',
             ].filter(Boolean).join('\n'),
             confirmLabel: 'Mark Present',
@@ -511,6 +529,16 @@ export default function AttendancePage() {
                     </div>
                 </div>
             </header>
+
+            {markingSite && (
+                <div className="plan-alert plan-alert-offer" role="status">
+                    <MapPin size={18} aria-hidden="true" />
+                    <span>
+                        <strong>Marking for: {markingSite.name}.</strong> Workers not marked yet have this site chosen. Workers already marked keep their own site.
+                    </span>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => router.replace('/attendance', { scroll: false })}>Clear</button>
+                </div>
+            )}
 
             <section className="workbench-panel att-panel" aria-label={attendanceView === 'quick' ? 'Quick Mark' : 'Detailed View'}>
                 <div className="att-summary">

@@ -48,6 +48,15 @@ export function planLimitFromError(error: MaybeDbError): LimitReachedEvent | nul
     };
 }
 
+/** What went wrong with a save, in plain words. The technical message belongs in the console. */
+export function describeWriteError(error: MaybeDbError): string {
+    const isConnectionProblem = (typeof navigator !== 'undefined' && !navigator.onLine)
+        || /failed to fetch|networkerror|load failed|fetch failed|timeout|timed out|abort/i.test(error?.message ?? '');
+    return isConnectionProblem
+        ? "We couldn't reach the server. Check your internet connection, then try again."
+        : "The server didn't accept this change. Please try again in a moment.";
+}
+
 /** Shows the limit dialog for plan-limit errors, otherwise an ordinary error toast. */
 export function reportWriteError(title: string, error: MaybeDbError) {
     const limit = planLimitFromError(error);
@@ -55,5 +64,5 @@ export function reportWriteError(title: string, error: MaybeDbError) {
         showLimitReached(limit);
         return;
     }
-    toast.error(title, { description: error?.message });
+    toast.error(title, { description: describeWriteError(error) });
 }

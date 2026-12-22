@@ -14,7 +14,7 @@ import { removeAttachment } from './storage';
 import { toast } from './feedback';
 import { formatCurrency } from './currency';
 import { formatDisplayDate } from './dateUtils';
-import { planLimitFromError, reportWriteError, showLimitReached } from './limits';
+import { describeWriteError, planLimitFromError, reportWriteError, showLimitReached } from './limits';
 import { DEFAULT_ENTITLEMENTS, EARLY_ACCESS_ENTITLEMENTS, type Entitlements } from './plans';
 
 type StoredRole = {
@@ -35,6 +35,12 @@ export type NewPayment = Omit<Payment, 'id'> & { id?: string };
 export type RefusedPayment = { id: string; payment: Payment; reason: string };
 
 export type BalancesStatus = 'loading' | 'ready' | 'stale' | 'failed';
+
+/** 'failed' means never loaded; 'stale' means a later refresh failed and the last loaded records are shown. */
+export type LoadStatus = BalancesStatus;
+
+/** `reason` is what to tell the user, or null when the plan-limit dialog has already told them. */
+export type SiteSaveResult = { saved: true } | { saved: false; reason: string | null };
 
 interface AppContextType {
     employees: Employee[];
@@ -65,6 +71,8 @@ interface AppContextType {
     balancesStatus: BalancesStatus;
     /** When workers, attendance and payments last all loaded; null until they have. */
     balancesLoadedAt: Date | null;
+    sitesStatus: LoadStatus;
+    attendanceStatus: LoadStatus;
     /** Re-fetch all business data; resolves true when every table loaded. */
     reloadData: () => Promise<boolean>;
     /** The company's plan as the database enforces it. */
@@ -85,8 +93,9 @@ interface AppContextType {
     addPayments: (payments: NewPayment[]) => Promise<SaveResult[]>;
     updatePayment: (id: string, data: Partial<Payment>) => Promise<SaveResult>;
     deletePayment: (id: string) => Promise<boolean>;
-    addSite: (site: Omit<Site, 'id'>) => Promise<boolean>;
-    updateSite: (id: string, data: Partial<Site>) => Promise<boolean>;
+    /** Make the id with `newId()` and keep it when trying again, so the site is only ever added once. */
+    addSite: (site: Site) => Promise<SiteSaveResult>;
+    updateSite: (id: string, data: Partial<Site>) => Promise<SiteSaveResult>;
     removeSite: (id: string) => Promise<boolean>;
     addExpense: (expense: Omit<Expense, 'id'>) => Promise<boolean>;
     updateExpense: (id: string, data: Partial<Expense>) => Promise<boolean>;
@@ -306,6 +315,22 @@ async function fetchAllRows(table: string, newestFirstBy: 'created_at' | 'date')
     return { data: rows, error: null };
 }
 
+const SITE_SAVE_TIMEOUT = 20000;
+const SIGNED_OUT_REASON = 'You appear to be logged out. Refresh the page and sign in again.';
+
+function siteSaveFailed(error: Parameters<typeof planLimitFromError>[0]): SiteSaveResult {
+    const limit = planLimitFromError(error);
+    if (limit) {
+        showLimitReached(limit);
+        return { saved: false, reason: null };
+    }
+    return { saved: false, reason: describeWriteError(error) };
+}
+
+const getLoadStatus = (table: { loaded: boolean; failed: boolean }): LoadStatus =>
+    table.loaded ? (table.failed ? 'stale' : 'ready') : (table.failed ? 'failed' : 'loading');
+const NOT_LOADED = { loaded: false, failed: false };
+
 const paymentKey = (id: string) => `payment:${id}`;
 const attendanceDayKey = (day: { employeeId: string; date: string }) => `${day.employeeId}|${day.date.slice(0, 10)}`;
 
@@ -341,6 +366,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const [dataLoadFailed, setDataLoadFailed] = useState(false);
     const [balancesLoadedAt, setBalancesLoadedAt] = useState<Date | null>(null);
     const [balancesLoadFailed, setBalancesLoadFailed] = useState(false);
+    const [sitesLoad, setSitesLoad] = useState(NOT_LOADED);
+    const [attendanceLoad, setAttendanceLoad] = useState(NOT_LOADED);
     const balancesStatus: BalancesStatus = balancesLoadedAt
         ? (balancesLoadFailed ? 'stale' : 'ready')
         : (balancesLoadFailed ? 'failed' : 'loading');
@@ -432,6 +459,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             console.error('Error loading data:', err);
             setDataLoadFailed(true);
             setBalancesLoadFailed(true);
+            setSitesLoad(prev => ({ ...prev, failed: true }));
+            setAttendanceLoad(prev => ({ ...prev, failed: true }));
             return false;
         }
 
@@ -472,6 +501,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (matTxnData) {
             setMaterialTransactions(matTxnData.map(mapMaterialTransactionRow));
         }
+
+        setSitesLoad(prev => ({ loaded: prev.loaded || Boolean(siteData), failed: !siteData }));
+        setAttendanceLoad(prev => ({ loaded: prev.loaded || Boolean(attData), failed: !attData }));
 
         const balancesLoaded = Boolean(empData && attData && payData);
         setBalancesLoadFailed(!balancesLoaded);
@@ -535,6 +567,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 setDataLoadFailed(false);
                 setBalancesLoadedAt(null);
                 setBalancesLoadFailed(false);
+                setSitesLoad(NOT_LOADED);
+                setAttendanceLoad(NOT_LOADED);
             }
             setIsLoading(false);
         };
@@ -1187,49 +1221,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user, hasWaitingChanges]);
 
-    const addSite = async (data: Omit<Site, 'id'>): Promise<boolean> => {
-        if (!user) return false;
+    /** Shown only once it is saved, so nobody can change or use a site the server doesn't have yet. */
+    const addSite = async (site: Site): Promise<SiteSaveResult> => {
+        if (!user) return { saved: false, reason: SIGNED_OUT_REASON };
 
-        const previousSites = [...sites];
-        const tempId = 'temp-' + Date.now();
-
-        // Optimistic
-        setSites(prev => [{
-            id: tempId,
-            name: data.name,
-            location: data.location,
-            status: data.status || 'active',
-            budget: data.budget
-        }, ...prev]);
-
-        const { data: inserted, error } = await supabase.from('sites').insert({
+        // The id comes from the caller, so pressing Save again after a lost reply updates the same site.
+        const { data: inserted, error } = await supabase.from('sites').upsert({
+            id: site.id,
             user_id: user.id,
-            name: data.name,
-            location: data.location,
-            status: data.status || 'active',
-            budget: data.budget ?? null
-        }).select().single();
+            name: site.name,
+            location: site.location,
+            status: site.status || 'active',
+            budget: site.budget ?? null
+        }, { onConflict: 'id' }).abortSignal(AbortSignal.timeout(SITE_SAVE_TIMEOUT)).select().single();
 
         if (error || !inserted) {
             console.error('Error adding site:', error);
-            reportWriteError("Couldn't add site", error);
-            setSites(previousSites);
-            return false;
-        } else {
-            setSites(prev => prev.map(s => s.id === tempId ? mapSiteRow(inserted) : s));
+            return siteSaveFailed(error);
         }
-        return true;
+        setSites(prev => [mapSiteRow(inserted), ...prev.filter(item => item.id !== site.id)]);
+        return { saved: true };
     };
 
-    const updateSite = async (id: string, data: Partial<Site>): Promise<boolean> => {
-        if (!user) return false;
-
-        const previousSites = [...sites];
-
-        // Optimistically Update
-        setSites(prev => prev.map(site =>
-            site.id === id ? { ...site, ...data } : site
-        ));
+    /** Changes only this site on the screen, and only once saved, so a failed change can't undo another one. */
+    const updateSite = async (id: string, data: Partial<Site>): Promise<SiteSaveResult> => {
+        if (!user) return { saved: false, reason: SIGNED_OUT_REASON };
 
         const updates: Record<string, unknown> = {};
         if (data.name) updates.name = data.name;
@@ -1239,15 +1255,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // `budget: undefined` key, which must be distinguishable from "field not touched".
         if ('budget' in data) updates.budget = data.budget ?? null;
 
-        const { error } = await supabase.from('sites').update(updates).eq('id', id);
+        const { error } = await supabase.from('sites').update(updates).eq('id', id)
+            .abortSignal(AbortSignal.timeout(SITE_SAVE_TIMEOUT));
 
         if (error) {
             console.error('Update Site Error:', error);
-            reportWriteError("Couldn't update site", error);
-            setSites(previousSites);
-            return false;
+            return siteSaveFailed(error);
         }
-        return true;
+        setSites(prev => prev.map(site => site.id === id ? { ...site, ...data } : site));
+        return { saved: true };
     };
 
     const removeSite = async (id: string): Promise<boolean> => {
@@ -1604,6 +1620,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             employees, attendance, payments, expenses, materials, materialTransactions, sites, user, isLoading, isOffline, pendingSyncCount,
             waitingPaymentIds, refusedPayments, retryRefusedPayment, removeRefusedPayment,
             dataLoadedAt, dataLoadFailed, balancesStatus, balancesLoadedAt, reloadData,
+            sitesStatus: getLoadStatus(sitesLoad), attendanceStatus: getLoadStatus(attendanceLoad),
             entitlements, refreshEntitlements,
             addEmployee, updateEmployee, deleteEmployee, saveAttendanceDays, markAttendance, addAttendanceSegment, updateAttendanceSegment, deleteAttendanceSegment, addPayment, addPayments, updatePayment, deletePayment, addSite, updateSite, removeSite,
             addExpense, updateExpense, deleteExpense,
