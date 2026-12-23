@@ -1,19 +1,39 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import Link from 'next/link';
 import { useApp } from '@/lib/store';
 import { usePlan } from '@/lib/usePlan';
 import { PlanNotice } from '@/components/PlanNotice';
+import { LoadNotice } from '@/components/LoadNotice';
 import { Modal } from '@/components/Modal';
 import { confirmDialog, toast } from '@/lib/feedback';
-import { BadgeDollarSign, Download, Edit, Filter, Loader2, Package, Paperclip, Plus, Search, Trash2, Wallet, X } from 'lucide-react';
-import { DEFAULT_EXPENSE_CATEGORIES, Expense, ExpenseCategory, formatExpenseCategoryLabel } from '@/lib/types';
+import { BadgeDollarSign, Download, Edit, Filter, Loader2, Package, Paperclip, Plus, Search, Trash2, Users, Wallet, X } from 'lucide-react';
+import { DEFAULT_EXPENSE_CATEGORIES, Expense, ExpenseCategory, formatExpenseCategoryLabel, Payment } from '@/lib/types';
 import { getSriLankaDate } from '@/lib/dateUtils';
 import { downloadCSV } from '@/lib/exportUtils';
 import { getAttachmentSignedUrl, removeAttachment, uploadAttachment, validateAttachmentFile } from '@/lib/storage';
 import { formatCurrency } from '@/lib/currency';
 
 const NEW_CATEGORY_OPTION = '__add_new__';
+const LABOUR_CATEGORY = 'labour';
+/** Rows drawn before "Show all", so typing in the search box stays quick. */
+const ROW_LIMIT = 100;
+
+/** One line in the log: an expense typed here, or money paid to a worker in Payments. */
+type LogRow = {
+    id: string;
+    date: string;
+    siteName: string;
+    category: ExpenseCategory;
+    description: string;
+    vendor?: string;
+    amount: number;
+    /** Missing for payments, which are changed on the Payments page. */
+    expense?: Expense;
+};
+
+const PAYMENT_TYPE_LABELS: Record<NonNullable<Payment['type']>, string> = { salary: 'Salary', advance: 'Advance', bonus: 'Bonus' };
 
 const KNOWN_BADGE_CLASSES: Record<string, string> = {
     materials: 'expense-category-materials',
@@ -49,7 +69,7 @@ const emptyForm = (): ExpenseFormState => ({
 });
 
 export default function ExpensesPage() {
-    const { sites, expenses, user, addExpense, updateExpense, deleteExpense } = useApp();
+    const { sites, expenses, employees, payments, costsStatus, balancesStatus, user, addExpense, updateExpense, deleteExpense } = useApp();
     const { guardFeature } = usePlan();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -68,6 +88,12 @@ export default function ExpensesPage() {
     const [filterSite, setFilterSite] = useState('all');
     const [filterCategory, setFilterCategory] = useState<ExpenseCategory | 'all'>('all');
     const [searchTerm, setSearchTerm] = useState('');
+    const [isShowingAll, setIsShowingAll] = useState(false);
+
+    // Together these cover every table this page adds up: workers, sites, expenses and payments.
+    const loadStatus = (['failed', 'loading', 'stale'] as const)
+        .find(status => costsStatus === status || balancesStatus === status) ?? 'ready';
+    const hasRecords = loadStatus === 'ready' || loadStatus === 'stale';
 
     const resetForm = () => {
         setFormData(emptyForm());
@@ -202,40 +228,69 @@ export default function ExpensesPage() {
         if (await deleteExpense(expense.id)) toast.success('Expense deleted');
     };
 
-    const filteredExpenses = expenses
+    const siteNames = new Map(sites.map(site => [site.id, site.name]));
+    const employeeNames = new Map(employees.map(employee => [employee.id, employee.name]));
+    const filterCategories = payments.length > 0 && !knownCategories.includes(LABOUR_CATEGORY)
+        ? [...knownCategories, LABOUR_CATEGORY]
+        : knownCategories;
+
+    const expenseRows: LogRow[] = expenses
         .filter(e => filterSite === 'all' || e.siteId === filterSite)
+        .map(e => ({
+            id: e.id,
+            date: e.date,
+            siteName: siteNames.get(e.siteId) || 'Unknown Site',
+            category: e.category,
+            description: e.description,
+            vendor: e.vendor,
+            amount: e.amount,
+            expense: e,
+        }));
+    // One payment can cover work at several sites, so payments only belong under All Sites.
+    const paymentRows: LogRow[] = filterSite !== 'all' ? [] : payments.map(p => ({
+        id: `payment-${p.id}`,
+        date: p.date,
+        siteName: '',
+        category: LABOUR_CATEGORY,
+        description: `${PAYMENT_TYPE_LABELS[p.type ?? 'salary']}: ${employeeNames.get(p.employeeId) ?? 'Unknown worker'}`,
+        amount: p.amount,
+    }));
+
+    const filteredRows = [...expenseRows, ...paymentRows]
         .filter(e => filterCategory === 'all' || e.category === filterCategory)
         .filter(e => {
             if (!searchTerm) return true;
             const term = searchTerm.toLowerCase();
-            const site = sites.find(s => s.id === e.siteId);
-            return e.description.toLowerCase().includes(term) ||
-                (e.vendor && e.vendor.toLowerCase().includes(term)) ||
-                (site && site.name.toLowerCase().includes(term));
+            return [e.description, e.vendor, e.siteName].some(text => text?.toLowerCase().includes(term));
         })
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    const totalAmount = filteredExpenses.reduce((sum, e) => sum + e.amount, 0);
-    const totalsByCategory = filteredExpenses.reduce<Record<ExpenseCategory, number>>((acc, e) => {
+    const visibleRows = isShowingAll ? filteredRows : filteredRows.slice(0, ROW_LIMIT);
+    const recordCount = expenses.length + payments.length;
+    const isLabourInView = filterCategory === 'all' || filterCategory === LABOUR_CATEGORY;
+
+    const totalAmount = filteredRows.reduce((sum, e) => sum + e.amount, 0);
+    const totalsByCategory = filteredRows.reduce<Record<ExpenseCategory, number>>((acc, e) => {
         acc[e.category] = (acc[e.category] || 0) + e.amount;
         return acc;
-    }, { materials: 0, equipment: 0, subcontractor: 0, other: 0 });
+    }, { materials: 0, equipment: 0, subcontractor: 0, other: 0, [LABOUR_CATEGORY]: 0 });
 
     const handleExportCSV = () => {
         if (!guardFeature('exports')) return;
-        const rows: (string | number)[][] = filteredExpenses.map(e => [
+        const rows: (string | number)[][] = filteredRows.map(e => [
             e.date.split('T')[0],
-            sites.find(s => s.id === e.siteId)?.name || 'Unknown Site',
+            e.siteName,
             formatExpenseCategoryLabel(e.category),
             e.description,
             e.vendor || '',
             e.amount.toFixed(2),
+            e.expense ? 'Expenses' : 'Payments',
         ]);
-        rows.push(['', '', '', '', 'Total', totalAmount.toFixed(2)]);
+        rows.push(['', '', '', '', 'Total', totalAmount.toFixed(2), '']);
 
         downloadCSV(
             `expenses_${getSriLankaDate()}.csv`,
-            ['Date', 'Site', 'Category', 'Description', 'Vendor', 'Amount'],
+            ['Date', 'Site', 'Category', 'Description', 'Vendor', 'Amount', 'Added In'],
             rows
         );
     };
@@ -247,15 +302,23 @@ export default function ExpensesPage() {
                 <div>
                     <div className="page-kicker">Costs</div>
                     <h1 className="page-title">Expenses</h1>
-                    <p className="page-subtitle">Track materials, equipment, and subcontractor costs per site alongside labor.</p>
+                    <p className="page-subtitle">Materials, equipment, subcontractors and money paid to workers.</p>
                 </div>
-                <button onClick={handleOpenAdd} className="btn btn-primary">
+                <button onClick={handleOpenAdd} className="btn btn-primary" disabled={!hasRecords}>
                     <Plus size={18} />
                     Add Expense
                 </button>
             </div>
 
-            <div className="insight-strip">
+            <LoadNotice
+                status={loadStatus}
+                loading="Loading your expenses…"
+                failed="Your expenses couldn't load, so no totals are shown. Your records are still saved, so don't add them again. Check your internet connection, then press Retry."
+                stale="Couldn't refresh. You're seeing the expenses and payments loaded earlier, plus your own changes since then."
+            />
+
+            {hasRecords && (<>
+            <div className="insight-strip expenses-summary">
                 <div className="insight-card">
                     <div>
                         <span>Total</span>
@@ -263,6 +326,15 @@ export default function ExpensesPage() {
                     </div>
                     <div className="soft-icon primary">
                         <Wallet size={20} />
+                    </div>
+                </div>
+                <div className="insight-card">
+                    <div>
+                        <span>Labour</span>
+                        <strong>{formatCurrency(totalsByCategory[LABOUR_CATEGORY])}</strong>
+                    </div>
+                    <div className="soft-icon info">
+                        <Users size={20} />
                     </div>
                 </div>
                 <div className="insight-card">
@@ -298,7 +370,19 @@ export default function ExpensesPage() {
                 <div className="workbench-header">
                     <div>
                         <h2 className="workbench-title">Expense Log</h2>
-                        <p className="workbench-meta">Showing {filteredExpenses.length} of {expenses.length} expenses.</p>
+                        <p className="workbench-meta">Showing {filteredRows.length} of {recordCount} expenses.</p>
+                        {payments.length > 0 && isLabourInView && (
+                            <p className="expenses-labour-note">
+                                {filterSite === 'all' ? (
+                                    <>Labour includes salaries and advances from <Link href="/salary">Payments</Link>. Change them there.</>
+                                ) : (
+                                    <>
+                                        Salaries and advances aren&apos;t linked to a site, so they are not included here.{' '}
+                                        <Link href={`/reports?site=${filterSite}&period=all`}>See this site&apos;s labour cost in Reports</Link>
+                                    </>
+                                )}
+                            </p>
+                        )}
                     </div>
                     <div className="expenses-filter-row">
                         <div className="search-box">
@@ -324,11 +408,11 @@ export default function ExpensesPage() {
                             aria-label="Filter by category"
                         >
                             <option value="all">All Categories</option>
-                            {knownCategories.map(cat => (
+                            {filterCategories.map(cat => (
                                 <option key={cat} value={cat}>{formatExpenseCategoryLabel(cat)}</option>
                             ))}
                         </select>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCSV} disabled={filteredExpenses.length === 0}>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={handleExportCSV} disabled={filteredRows.length === 0}>
                             <Download size={16} />
                             Export CSV
                         </button>
@@ -336,7 +420,7 @@ export default function ExpensesPage() {
                 </div>
 
                 <div className="workbench-body">
-                    {expenses.length === 0 ? (
+                    {recordCount === 0 ? (
                         <div className="empty-state">
                             <div>
                                 <Filter size={44} className="mx-auto" />
@@ -344,7 +428,7 @@ export default function ExpensesPage() {
                                 <p>Log a materials, equipment, or subcontractor cost to see it here.</p>
                             </div>
                         </div>
-                    ) : filteredExpenses.length === 0 ? (
+                    ) : filteredRows.length === 0 ? (
                         <div className="empty-state">
                             <div>
                                 <Search size={44} className="mx-auto" />
@@ -352,7 +436,7 @@ export default function ExpensesPage() {
                                 <p>Try a different site, category, or search term.</p>
                             </div>
                         </div>
-                    ) : (
+                    ) : (<>
                         <div className="table-container">
                             <table>
                                 <thead>
@@ -367,18 +451,18 @@ export default function ExpensesPage() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {filteredExpenses.map(expense => (
-                                        <tr key={expense.id}>
-                                            <td className="font-mono text-sm">{expense.date.split('T')[0]}</td>
-                                            <td className="text-sm">{sites.find(s => s.id === expense.siteId)?.name || 'Unknown Site'}</td>
+                                    {visibleRows.map(({ expense, ...row }) => (
+                                        <tr key={row.id}>
+                                            <td className="font-mono text-sm">{row.date.split('T')[0]}</td>
+                                            <td className="text-sm">{row.siteName || '-'}</td>
                                             <td>
-                                                <span className={`payment-type-badge ${categoryBadgeClass(expense.category)}`}>
-                                                    {formatExpenseCategoryLabel(expense.category)}
+                                                <span className={`payment-type-badge ${categoryBadgeClass(row.category)}`}>
+                                                    {formatExpenseCategoryLabel(row.category)}
                                                 </span>
                                             </td>
                                             <td className="text-sm">
-                                                {expense.description}
-                                                {expense.receiptPath && (
+                                                {row.description}
+                                                {expense?.receiptPath && (
                                                     <button
                                                         type="button"
                                                         className="receipt-attachment-link ml-2"
@@ -390,8 +474,9 @@ export default function ExpensesPage() {
                                                     </button>
                                                 )}
                                             </td>
-                                            <td className="text-sm text-[var(--color-text-muted)]">{expense.vendor || '-'}</td>
-                                            <td className="text-right font-mono font-bold">{formatCurrency(expense.amount)}</td>
+                                            <td className="text-sm text-[var(--color-text-muted)]">{row.vendor || '-'}</td>
+                                            <td className="text-right font-mono font-bold">{formatCurrency(row.amount)}</td>
+                                            {expense ? (
                                             <td className="text-right flex justify-end gap-2">
                                                 <button
                                                     onClick={() => handleEdit(expense)}
@@ -410,14 +495,25 @@ export default function ExpensesPage() {
                                                     <Trash2 size={14} />
                                                 </button>
                                             </td>
+                                            ) : (
+                                            <td className="expenses-from-payments">
+                                                <Link href="/salary">From Payments</Link>
+                                            </td>
+                                            )}
                                         </tr>
                                     ))}
                                 </tbody>
                             </table>
                         </div>
-                    )}
+                        {filteredRows.length > visibleRows.length && (
+                            <button type="button" className="btn btn-outline mt-4" onClick={() => setIsShowingAll(true)}>
+                                Show all {filteredRows.length}
+                            </button>
+                        )}
+                    </>)}
                 </div>
             </div>
+            </>)}
 
             {isModalOpen && (
                 <Modal onClose={handleCloseModal}>
@@ -490,6 +586,9 @@ export default function ExpensesPage() {
                                         ))}
                                         <option value={NEW_CATEGORY_OPTION}>+ Add New Category</option>
                                     </select>
+                                )}
+                                {formData.category.trim().toLowerCase() === LABOUR_CATEGORY && (
+                                    <p className="expenses-labour-note">Only add someone who isn&apos;t in Attendance. Workers paid in Payments are already counted.</p>
                                 )}
                             </div>
                         </div>

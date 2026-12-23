@@ -6194,6 +6194,51 @@ a.dashboard-attention-row:hover {
   min-width: 220px;
 }
 
+.expenses-filter-row select.input {
+  width: auto;
+  max-width: 190px;
+}
+
+.expenses-summary {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.expenses-summary strong {
+  white-space: nowrap;
+}
+
+/* Five cards leave no room for icons beside large amounts on a small laptop. */
+@media (max-width: 1300px) {
+  .expenses-summary .soft-icon {
+    display: none;
+  }
+
+  .expenses-summary strong {
+    font-size: 1.1rem;
+  }
+}
+
+.expenses-labour-note {
+  max-width: 420px;
+  margin-top: 6px;
+  color: #475569;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.expenses-labour-note a,
+.expenses-from-payments a {
+  color: #1d4ed8;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.expenses-from-payments {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .expense-category-materials {
   border-color: var(--color-info-soft);
   background: var(--color-info-soft);
